@@ -57,7 +57,20 @@ class IdjApp : Application(), coil.ImageLoaderFactory {
             add(app.iduanju.plugin.PluginImageFetcher.Factory())
             add(app.iduanju.tg.TDLibImageFetcher.Factory())
         }
-        .crossfade(true).build()
+        // 丝滑优化 P0-4：列表快速滑动时全局淡入动画逐卡叠加显拖沓，关闭；
+        // 显式缓存尺寸（内存 30% 堆、磁盘 3% 且上限 512MB），封面命中率更稳。
+        .crossfade(false)
+        .memoryCache {
+            coil.memory.MemoryCache.Builder(this).maxSizePercent(0.30).build()
+        }
+        .diskCache {
+            coil.disk.DiskCache.Builder()
+                .directory(cacheDir.resolve("image_cache"))
+                .maxSizePercent(0.03)
+                .maxSizeBytes(512L * 1024 * 1024)
+                .build()
+        }
+        .build()
 
     override fun onCreate() {
         super.onCreate()

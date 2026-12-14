@@ -1,0 +1,3 @@
+# Baseline Profile 占位：真实 profile 必须用 Macrobenchmark 在真机（荣耀 Win）上生成，
+# 覆盖冷启动+首页滑动路径后替换本文件。当前为空文件，不伪造数据；
+# profileinstaller 已接入，生成后即刻生效。

@@ -24,12 +24,14 @@ android {
         applicationId = "app.iduanju"
         minSdk = MIN_SDK_VERSION
         targetSdk = 35
-        versionCode = 130
-        versionName = "1.0.30-android"
+        versionCode = 129
+        versionName = "1.0.28-smooth1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Chaquopy requires an explicit ABI list (each one costs about 17 MB): ARM by default, emulators with
         // -Pidj.abis=arm64-v8a,armeabi-v7a,x86_64. Without Python every ABI of the native dependencies is packaged.
-        if (withPython) ndk { abiFilters += providers.gradleProperty("idj.abis").orElse("arm64-v8a,armeabi-v7a").get().split(',').map { it.trim() } }
+        // 丝滑优化 P1：只打 arm64-v8a（目标设备荣耀 Win 为 arm64），减小包体；
+        // 如需 32 位设备兼容，用 -Pidj.abis=arm64-v8a,armeabi-v7a 覆盖。
+        ndk { abiFilters += providers.gradleProperty("idj.abis").orElse("arm64-v8a").get().split(',').map { it.trim() } }
     }
     val localKeystore = rootProject.file("../local-plugins/iduanju-local.jks")
     val envKeystore = System.getenv("ANDROID_KEYSTORE_PATH")
@@ -51,7 +53,13 @@ android {
     }
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // 丝滑优化 P1：R8 压缩+资源收缩（keep 规则见 proguard-rules.pro，
+            // 功能优先宁可多 keep；未经编译验证，装机后须全功能回归）。
+            // 包名后缀与官方版并存对比，不覆盖官方版数据。
+            applicationIdSuffix = ".smooth"
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName(if (hasDistributionKeystore) "distribution" else "debug")
         }
         debug {
@@ -146,6 +154,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("io.coil-kt:coil-compose:2.7.0")
+    // 丝滑优化 P1：Baseline Profile 安装器（profile 需真机生成，见 baseline-prof.txt 说明）
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-effect:1.5.1")
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1")

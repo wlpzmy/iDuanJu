@@ -26,6 +26,8 @@ class MainActivity : ComponentActivity() {
             return
         }
         enableEdgeToEdge()
+        // 丝滑优化 P0-1：申请屏幕最高刷新率模式（185Hz），否则高刷屏只跑默认帧率。
+        app.iduanju.ui.components.RefreshRate.applyHighest(this)
         val defaultOrientation = app.iduanju.ui.player.defaultAppOrientation(this)
         if (requestedOrientation != defaultOrientation) runCatching { requestedOrientation = defaultOrientation }
         if(BuildConfig.DEBUG) {
@@ -45,6 +47,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 部分 ROM 回前台会重置显示模式，重新申请最高刷新率。
+        app.iduanju.ui.components.RefreshRate.applyHighest(this)
     }
 
     override fun onUserLeaveHint() {

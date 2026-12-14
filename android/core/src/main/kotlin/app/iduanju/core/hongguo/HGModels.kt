@@ -1,5 +1,8 @@
 package app.iduanju.core.hongguo
 
+import androidx.compose.runtime.Immutable
+
+@Immutable
 data class HGSeries(
     var seriesId: String = "",
     var title: String = "",
@@ -17,14 +20,17 @@ data class HGSeries(
     var rank: Int = 0,
 )
 
+@Immutable
 data class HGEpisode(val ep: Int, val vid: String, val duration: Int = 0, val title: String = "", val page: String? = null, val media: String? = null)
 
 /** One playback line (线路) of a multi-line title: same episodes, different upstream (`vod_play_from`). */
+@Immutable
 data class HGPlayLine(val id: String, val name: String, val episodes: List<HGEpisode>)
 
 /** External subtitle delivered together with a stream (TVBox `subs`). */
 data class HGSubtitle(val name: String, val url: String, val language: String? = null, val format: String? = null)
 
+@Immutable
 data class HGCelebrity(val id: String = "", val name: String = "", val avatar: String = "", val role: String = "", val intro: String = "", val pluginId: String? = null)
 
 data class HGActorProfile(val actor: HGCelebrity, val related: List<HGCelebrity>)
@@ -39,14 +45,6 @@ sealed interface HGDetailBlock {
         override val id: String,
         val url: String,
         val format: String = "mp4",
-        val poster: String? = null,
-        val headers: Map<String, String> = emptyMap(),
-        val caption: String? = null,
-    ) : HGDetailBlock
-    data class Audio(
-        override val id: String,
-        val url: String,
-        val format: String = "mp3",
         val poster: String? = null,
         val headers: Map<String, String> = emptyMap(),
         val caption: String? = null,
@@ -68,7 +66,6 @@ data class HGSeriesDetail(
     var tags: List<String> = emptyList(),
     var favoriteCount: Long = 0,
     var episodeLabel: String = "",
-    var releaseTime: Long = 0L,
     var rating: Double = 0.0,
     var ratingCount: String = "",
     var hotText: String = "",
@@ -81,28 +78,7 @@ data class HGSeriesDetail(
     var blocks: List<HGDetailBlock> = emptyList(),
     /** Optional secondary list items returned by `detail({ mode: "list", items })`. */
     var nestedItems: List<HGSeries> = emptyList(),
-) {
-    val isUpcoming: Boolean
-        get() = episodes.isEmpty() && (
-            releaseTime > System.currentTimeMillis() / 1000L ||
-                episodeLabel.contains("预约") ||
-                episodeLabel.contains("暂未上线")
-        )
-
-    val releaseDateLabel: String?
-        get() {
-            if (releaseTime > 0L) {
-                val cal = java.util.Calendar.getInstance().apply { timeInMillis = releaseTime * 1000L }
-                val nowY = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
-                val y = cal.get(java.util.Calendar.YEAR)
-                val m = cal.get(java.util.Calendar.MONTH) + 1
-                val d = cal.get(java.util.Calendar.DAY_OF_MONTH)
-                return if (y == nowY) "预计 ${m} 月 ${d} 日上线" else "预计 ${y} 年 ${m} 月 ${d} 日上线"
-            }
-            val m = Regex("""(20\d{2})-(\d{1,2})-(\d{1,2})""").find(episodeLabel) ?: return null
-            return "预计 ${m.groupValues[2].toInt()} 月 ${m.groupValues[3].toInt()} 日上线"
-        }
-}
+)
 
 data class HGPage(
     val items: List<HGSeries>,

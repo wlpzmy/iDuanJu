@@ -253,8 +253,11 @@ fun RootScreen(initialRoute: String? = null) {
                 LocalReduceMotion provides reduceMotion,
                 LocalSharedTransitionScope provides this,
                 LocalGlassBackdrop provides if (metrics.useRail || !app.iduanju.ui.components.GlassRenderSafety.canUseBackdropBlur) null else rootBackdrop,
+                // 丝滑优化 P0-2：全局弹簧回弹，替代 Android 默认 stretch 拉伸。
+                androidx.compose.foundation.LocalOverscrollFactory provides app.iduanju.ui.components.BounceOverscrollFactory,
             ) {
-                Box(Modifier.fillMaxSize()) {
+                // 丝滑优化 P0-3：滚动活动信号（不消费位移），供玻璃录制降级判断。
+                Box(Modifier.fillMaxSize().nestedScroll(app.iduanju.ui.components.ScrollActivity.connection)) {
                     Row(
                         Modifier
                             .fillMaxSize()

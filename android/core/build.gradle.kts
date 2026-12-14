@@ -7,6 +7,8 @@ dependencies {
     api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
     implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0")
     implementation("org.mozilla:rhino:1.7.15")
+    // 丝滑优化 P0-5：仅为 @Immutable 标注（Compose 稳定性），运行时 app 已带此库。
+    compileOnly("androidx.compose.runtime:runtime:1.9.4")
     // Android provides XmlPullParser; JVM tests use KXml2 (permissive notice retained).
     compileOnly("xmlpull:xmlpull:1.1.3.1")
     testImplementation("net.sf.kxml:kxml2:2.3.0")

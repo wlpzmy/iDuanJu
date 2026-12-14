@@ -542,6 +542,21 @@ private fun BoardShelf(b: BoardSpec, first: Boolean, onOpen: (String) -> Unit) {
     }
     val cell = metrics.shelfCardWidth
     val gap = if (metrics.tier == SizeTier.Compact) 10.dp else 14.dp
+    // 丝滑优化 P0-4：货架数据到达即预加载前两屏封面（按卡片近似像素尺寸），
+    // 横滑/纵滑到时直接命中缓存，避开加载+解密的帧尖峰。失败静默，不影响功能。
+    val preloadContext = LocalContext.current
+    LaunchedEffect(list) {
+        val covers = list?.take(12)?.map { it.cover }?.filter { it.isNotEmpty() } ?: return@LaunchedEffect
+        val loader = coil.Coil.imageLoader(preloadContext)
+        covers.forEach { url ->
+            loader.enqueue(
+                coil.request.ImageRequest.Builder(preloadContext)
+                    .data(url)
+                    .size(360, 480)
+                    .build()
+            )
+        }
+    }
     Column(Modifier.padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SectionHeader2(b.title, if (failed) "加载失败，下拉重试" else null, inset = metrics.pagePadding) { MoreLink { go(b.route) } }
         if (!failed) {

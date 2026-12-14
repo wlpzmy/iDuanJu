@@ -21,7 +21,7 @@
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:banner="@drawable/tv_banner"
-        android:label="i短剧"
+        android:label="i短剧丝滑版"
         android:largeHeap="true"
         android:supportsRtl="true"
         android:theme="@style/Theme.Idj"
@@ -47,7 +47,7 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
-            android:label="i短剧"
+            android:label="i短剧丝滑版"
             android:launchMode="singleTask"
             android:screenOrientation="landscape"
             android:theme="@style/Theme.Idj.Tv">

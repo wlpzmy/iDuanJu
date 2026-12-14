@@ -249,6 +249,9 @@ fun Modifier.glassBackdropSource(
         if (GlassRenderSafety.canUseBackdropBlur &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             state.hasActiveConsumers &&
+            // 丝滑优化 P0-3：滚动期间跳过整屏录制，玻璃消费者采样上一帧结果；
+            // 停稳后下一帧自动恢复。首次尚无录制时不跳过，保证玻璃有内容可采。
+            !(state.hasRecorded && ScrollActivity.isScrollingRecently()) &&
             !state.isRecording &&
             size.width.isFinite() && size.height.isFinite() &&
             size.width >= 1f && size.height >= 1f &&
