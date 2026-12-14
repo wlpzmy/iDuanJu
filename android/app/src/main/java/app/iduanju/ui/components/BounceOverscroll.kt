@@ -30,7 +30,7 @@ import kotlin.math.abs
  * - 位移只走 graphicsLayer translation（绘制阶段），不触发布局/重组，
  *   185Hz 下逐帧跟手。
  *
- * 通过 LocalOverscrollFactory 全局注入，覆盖全部 Lazy*/scroll 容器。
+ * 通过 LocalOverscrollFactory 全局注入，覆盖全部 Lazy 列表与 scroll 容器。
  * 与下拉刷新共存：下拉刷新在 nested scroll 阶段先消费位移，
  * 本效果只处理消费不掉的剩余量，不抢手势。
  */
