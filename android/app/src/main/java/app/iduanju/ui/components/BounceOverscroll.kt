@@ -1,17 +1,24 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package app.iduanju.ui.components
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.OverscrollEffect
 import androidx.compose.foundation.OverscrollFactory
-import androidx.compose.foundation.gestures.OverscrollEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.node.DelegatableNode
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Velocity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +43,10 @@ import kotlin.math.abs
  */
 object BounceOverscrollFactory : OverscrollFactory {
     override fun createOverscrollEffect(): OverscrollEffect = BounceOverscrollEffect()
+
+    // OverscrollFactory 要求实现方显式提供 equals/hashCode（单例用身份语义）。
+    override fun equals(other: Any?): Boolean = this === other
+    override fun hashCode(): Int = System.identityHashCode(this)
 }
 
 private class BounceOverscrollEffect : OverscrollEffect {
@@ -47,9 +58,21 @@ private class BounceOverscrollEffect : OverscrollEffect {
     override val isInProgress: Boolean
         get() = offset != Offset.Zero
 
-    override val effectModifier: Modifier = Modifier.graphicsLayer {
-        translationX = offset.x
-        translationY = offset.y
+    // foundation 1.8+ 以 node 取代 effectModifier（后者已是 error 级弃用）：
+    // 位移在 layer block 里读 offset 状态，只失效图层、不触发布局/重组。
+    override val node: DelegatableNode = object : Modifier.Node(), LayoutModifierNode {
+        override fun MeasureScope.measure(
+            measurable: Measurable,
+            constraints: Constraints,
+        ): MeasureResult {
+            val placeable = measurable.measure(constraints)
+            return layout(placeable.width, placeable.height) {
+                placeable.placeRelativeWithLayer(0, 0) {
+                    translationX = offset.x
+                    translationY = offset.y
+                }
+            }
+        }
     }
 
     override fun applyToScroll(
@@ -79,10 +102,10 @@ private class BounceOverscrollEffect : OverscrollEffect {
     override suspend fun applyToFling(
         velocity: Velocity,
         performFling: suspend (Velocity) -> Velocity,
-    ): Velocity {
+    ) {
         val consumed = performFling(velocity)
         val leftover = Velocity(velocity.x - consumed.x, velocity.y - consumed.y)
-        if (offset == Offset.Zero && leftover == Velocity.Zero) return consumed
+        if (offset == Offset.Zero && leftover == Velocity.Zero) return
         // 惯性撞边且尚无位移：先按剩余速度给出一段初始位移，再弹簧归位，
         // 形成“撞边—弹回”的连续手感而非硬停。
         if (offset == Offset.Zero) {
@@ -92,7 +115,6 @@ private class BounceOverscrollEffect : OverscrollEffect {
             )
         }
         springBack(initialVelocity = Offset(leftover.x, leftover.y))
-        return velocity
     }
 
     /** 反向拖拽收回回弹位移，返回被回弹消费的 delta。 */
