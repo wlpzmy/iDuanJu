@@ -21,7 +21,21 @@
 -keep class org.jellyfin.media3.** { *; }
 
 # Rhino（书源 JS 规则）、Gson 序列化模型、org.json
+# 引擎本体整包保留（Context/ContextFactory/脚本编译与解释执行，书源 JS 功能不能丢）。
 -keep class org.mozilla.javascript.** { *; }
+# Rhino 完整 jar 内含桌面工具类 tools.debugger（Swing 调试器）与 tools.shell，
+# 引用 Android 不存在的 AWT/Swing/Beans/JSR-223 类；这些类在 Android 上永不加载，
+# 仅抑制 R8 missing-class 报错，不影响引擎本体。
+-dontwarn java.awt.**
+-dontwarn javax.swing.**
+-dontwarn java.beans.**
+-dontwarn javax.script.**
+-dontwarn org.mozilla.javascript.tools.**
+# OkHttp/Gson 的可选平台类（consumer rules 已覆盖大半，显式补齐防 R8 报错）
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+-dontwarn org.codehaus.mojo.animal_sniffer.**
 -keep class com.google.gson.** { *; }
 -keepattributes Signature
 -keepattributes *Annotation*
@@ -47,6 +61,11 @@
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
+# Parcelable CREATOR 与内部类元数据（反射/框架回调依赖）
+-keepclassmembers class * implements android.os.Parcelable {
+    public static final ** CREATOR;
+}
+-keepattributes InnerClasses,EnclosingMethod
 
 # Compose / 协程调试元数据不影响功能，允许优化；保留行号便于崩溃定位
 -keepattributes SourceFile,LineNumberTable
