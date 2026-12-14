@@ -49,6 +49,14 @@ sealed interface HGDetailBlock {
         val headers: Map<String, String> = emptyMap(),
         val caption: String? = null,
     ) : HGDetailBlock
+    data class Audio(
+        override val id: String,
+        val url: String,
+        val format: String = "mp3",
+        val poster: String? = null,
+        val headers: Map<String, String> = emptyMap(),
+        val caption: String? = null,
+    ) : HGDetailBlock
 }
 
 data class HGSeriesDetail(
@@ -66,6 +74,7 @@ data class HGSeriesDetail(
     var tags: List<String> = emptyList(),
     var favoriteCount: Long = 0,
     var episodeLabel: String = "",
+    var releaseTime: Long = 0L,
     var rating: Double = 0.0,
     var ratingCount: String = "",
     var hotText: String = "",
@@ -78,7 +87,28 @@ data class HGSeriesDetail(
     var blocks: List<HGDetailBlock> = emptyList(),
     /** Optional secondary list items returned by `detail({ mode: "list", items })`. */
     var nestedItems: List<HGSeries> = emptyList(),
-)
+) {
+    val isUpcoming: Boolean
+        get() = episodes.isEmpty() && (
+            releaseTime > System.currentTimeMillis() / 1000L ||
+                episodeLabel.contains("预约") ||
+                episodeLabel.contains("暂未上线")
+        )
+
+    val releaseDateLabel: String?
+        get() {
+            if (releaseTime > 0L) {
+                val cal = java.util.Calendar.getInstance().apply { timeInMillis = releaseTime * 1000L }
+                val nowY = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+                val y = cal.get(java.util.Calendar.YEAR)
+                val m = cal.get(java.util.Calendar.MONTH) + 1
+                val d = cal.get(java.util.Calendar.DAY_OF_MONTH)
+                return if (y == nowY) "预计 ${m} 月 ${d} 日上线" else "预计 ${y} 年 ${m} 月 ${d} 日上线"
+            }
+            val m = Regex("""(20\d{2})-(\d{1,2})-(\d{1,2})""").find(episodeLabel) ?: return null
+            return "预计 ${m.groupValues[2].toInt()} 月 ${m.groupValues[3].toInt()} 日上线"
+        }
+}
 
 data class HGPage(
     val items: List<HGSeries>,
