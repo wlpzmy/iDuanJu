@@ -35,14 +35,12 @@ import kotlin.math.abs
  * - 拖拽撞边：起步高跟手（阻力系数 0.78），位移越大阻力渐进增大
  *   （橡皮筋，特征距离 160px），越拉越紧但起步不顿；反向推回时
  *   按同一阻力曲线对称收回，拉出/推回手感一致；位移有硬上限钳制；
- * - 快速滑动惯性撞边：不立刻回弹。惯性衰减的逐帧剩余位移按更强的
- *   渐近橡皮筋（系数 0.55/(1+位移/70)^2）累积成边缘位移，内容被
- *   惯性自然带过边缘、逐渐上提并减速（剩余总位移 1000/3000/6000px
- *   对应上提约 134/221/296px，天然封顶）；惯性耗尽后才由软弹簧
- *   （dampingRatio 0.75、stiffness 55，固有频率约 7.4rad/s）柔和
- *   回落，约 0.85 秒收敛——轨迹是“上提→减速停顿→柔和回落”；
- * - 若惯性在撞边瞬间被框架取消（无逐帧剩余量），则以剩余速度×0.55
- *   作为弹簧初速从零位移冲出上提再回落，轨迹一致、无瞬时跳变；
+ * - 快速滑动惯性撞边（smooth5 按官方契约重做）：applyToScroll 对
+ *   Fling 只透传并如实返回消费量，剩余量不吸收——DefaultFlingBehavior
+ *   靠“有未消费量”在撞边帧取消衰减动画并保留剩余速度；随后
+ *   applyToFling 用剩余速度×0.45 作软弹簧初速，内容先被惯性带过
+ *   边缘自然上提、减速，再柔和回落（dampingRatio 0.75、
+ *   stiffness 55，约 0.85 秒收敛），无瞬时跳变、不拉弓；
  * - 位移只走 graphicsLayer translation（绘制阶段），不触发布局/重组，
  *   185Hz 下逐帧跟手。
  *
@@ -51,10 +49,15 @@ import kotlin.math.abs
  * 本效果只处理消费不掉的剩余量，不抢手势。
  *
  * 安全约束（2026-12-14 装机 bug 修复：划到顶刹不住、内容持续下滑后闪退）：
- * - 第一版闪退根因是 Fling 逐帧 leftover 用拖拽阻力无上限累积 +
- *   消费量符号反了。本版 Fling 累积改用平方渐近阻尼（位移越大
- *   系数衰减越快，总上提天然封顶在约 300px 量级），消费量符号
- *   已修正，位移全程钳制在 ±MAX_OFFSET；
+ * - 第一版闪退根因是 Fling 逐帧 leftover 无上限累积 + 消费量符号
+ *   反了。smooth4 改渐近累积仍实测失败（到底停死、无上提）：它对
+ *   Fling 返回“全部消费”，违反官方契约——Android 官方实现
+ *   applyToScroll 只对 Drag 拉边、Fling 剩余量如实返回未消费，
+ *   DefaultFlingBehavior 在 abs(delta-consumed)>0.5 时取消衰减并
+ *   把剩余速度交给 applyToFling；返回全部消费使衰减动画撞边后
+ *   继续空转把速度烧完，applyToFling 剩余速度≈0，无惯性上提。
+ *   本版 Fling 不再逐帧累积、不赌 leftover 符号，只透传+剩余速度
+ *   驱动弹簧；位移全程钳制在 ±MAX_OFFSET；
  * - 弹簧初速钳制，动画 2 秒超时强制归零；
  * - 任何异常都降级为位移归零，绝不向上抛、绝不闪退。
  */
@@ -98,29 +101,33 @@ private class BounceOverscrollEffect : OverscrollEffect {
         performScroll: (Offset) -> Offset,
     ): Offset {
         val safeDelta = delta.sanitized()
-        if (source == NestedScrollSource.SideEffect) {
-            // 程序化滚动：只透传，不产生回弹位移。
+        if (source != NestedScrollSource.Drag) {
+            // Fling / SideEffect：只透传并如实返回消费量（官方契约）。
+            // Fling 撞边剩余量必须保持未消费，DefaultFlingBehavior
+            // 才会取消衰减动画、把剩余速度交给 applyToFling 驱动
+            // 上提；若在此吸收并返回全部消费，速度会被衰减动画
+            // 空转烧完，到底停死（smooth4 实测失败根因）。
             return performScroll(safeDelta)
         }
-        // Drag 与 Fling 都接管位移：新拖拽/新惯性打断回弹动画。
-        // Fling 逐帧剩余量按渐近橡皮筋累积成边缘上提（iOS 式惯性
-        // 带过边缘），与 Drag 的区别只在阻力曲线更强、天然封顶。
+        // 新拖拽打断回弹动画。
         springJob?.cancel()
         springJob = null
         // 已有回弹位移时，先用反向拖拽把位移收回，再交给列表滚动，
-        // 避免内容与手指脱节。
+        // 避免内容与手指脱节。performScroll 必须恰好调用一次
+        // （官方契约），remaining 为零时也要调用。
         var remaining = safeDelta
+        var consumedByBounce = Offset.Zero
         if (offset != Offset.Zero) {
-            val consumedByBounce = consumeBounce(safeDelta)
+            consumedByBounce = consumeBounce(safeDelta)
             remaining = safeDelta - consumedByBounce
-            if (remaining == Offset.Zero) return safeDelta
         }
         val consumed = performScroll(remaining)
         val leftover = remaining - consumed
         if (leftover != Offset.Zero) {
-            offset = (offset + rubberBand(leftover, offset, source)).clamped()
+            offset = (offset + rubberBand(leftover, offset)).clamped()
         }
-        return safeDelta // 剩余量已被回弹位移吸收，视为全部消费
+        // 剩余量已被回弹位移吸收，消费量如实合计。
+        return consumedByBounce + consumed + leftover
     }
 
     override suspend fun applyToFling(
@@ -136,12 +143,11 @@ private class BounceOverscrollEffect : OverscrollEffect {
             (safeVelocity.x - consumed.x.finite()).finite(),
             (safeVelocity.y - consumed.y.finite()).finite(),
         )
-        // 惯性已在 applyToScroll 里逐帧把边缘自然上提；到这里惯性
-        // 基本耗尽，只剩柔和回落。若惯性撞边瞬间被框架取消、尚无
-        // 位移，则剩余速度作弹簧初速从零冲出上提再回落。两种路径
-        // 都不做瞬时位移跳变（旧版一松手立刻弹的来源）。
-        // leftover 与位移同号（smooth2/3 实测方向正确），初速同号
-        // 即继续向外上提，随后被弹簧柔和拉回。
+        // performFling 内部衰减动画在撞边帧被取消，leftover 即撞边
+        // 时的剩余速度。符号依据官方实现：velocity.y<0 为向底部
+        // 惯性（bottomEffect.onAbsorb），leftover 与 delta/位移同号，
+        // 作弹簧初速即继续向外上提，随后被软弹簧柔和拉回；
+        // 不做瞬时位移跳变（旧版一松手立刻弹的来源）。
         val initialVelocity = Offset(
             (leftover.x * FLING_VELOCITY_FACTOR)
                 .coerceIn(-MAX_SPRING_VELOCITY, MAX_SPRING_VELOCITY),
@@ -195,29 +201,10 @@ private class BounceOverscrollEffect : OverscrollEffect {
     private fun axisResistance(current: Float): Float =
         BASE_RESISTANCE / (1f + abs(current) / RUBBER_BAND_RANGE)
 
-    /**
-     * 惯性橡皮筋阻力系数：平方渐近衰减。惯性剩余总位移再大，
-     * 上提位移也只缓慢趋近上限（1000/3000/6000px → 约 134/221/
-     * 296px），既有自然上提感，又绝不重演第一版无上限累积。
-     */
-    private fun flingAxisResistance(current: Float): Float {
-        val t = 1f + abs(current) / FLING_RUBBER_RANGE
-        return FLING_BASE_RESISTANCE / (t * t)
-    }
-
-    private fun rubberBand(
-        leftover: Offset,
-        current: Offset,
-        source: NestedScrollSource,
-    ): Offset {
-        val resistance: (Float) -> Float =
-            if (source == NestedScrollSource.Fling) ::flingAxisResistance
-            else ::axisResistance
-        return Offset(
-            leftover.x * resistance(current.x),
-            leftover.y * resistance(current.y),
-        )
-    }
+    private fun rubberBand(leftover: Offset, current: Offset): Offset = Offset(
+        leftover.x * axisResistance(current.x),
+        leftover.y * axisResistance(current.y),
+    )
 
     private fun springBack(initialVelocity: Offset) {
         springJob?.cancel()
@@ -281,22 +268,19 @@ private class BounceOverscrollEffect : OverscrollEffect {
         const val SPRING_STIFFNESS = 55f
         const val SPRING_DAMPING_RATIO = 0.75f
 
-        /** 惯性上提起步系数与特征位移：平方渐近，天然封顶。 */
-        const val FLING_BASE_RESISTANCE = 0.55f
-        const val FLING_RUBBER_RANGE = 70f
-
         /**
-         * 惯性剩余速度转弹簧初速的系数：撞边被取消时 4000px/s
-         * 剩余速度 → 初速 2200px/s → 上提峰值约 130px、0.15 秒
-         * 到峰、约 0.95 秒收敛，与逐帧上提路径轨迹一致。
+         * 惯性剩余速度转弹簧初速的系数：剩余速度 3000px/s →
+         * 初速 1350px/s，软弹簧（ω≈7.4rad/s、ζ=0.75）上提峰值
+         * 约 100px、约 0.85 秒收敛；速度越大上提越多，初速钳制
+         * 封顶后峰值约 120px 量级，柔和不拉弓。
          */
-        const val FLING_VELOCITY_FACTOR = 0.55f
+        const val FLING_VELOCITY_FACTOR = 0.45f
         /** 初速低于此值且无位移时不触发微回弹。 */
         const val MIN_SPRING_VELOCITY = 45f
         /** 回弹位移硬上限（px）：约一屏的 1/5 量级，绝不无限累积。 */
         const val MAX_OFFSET = 420f
         /** 弹簧初速上限（px/s）：防止极端惯性把位移甩到失控。 */
-        const val MAX_SPRING_VELOCITY = 2400f
+        const val MAX_SPRING_VELOCITY = 1600f
         const val SPRING_TIMEOUT_MS = 2000L
     }
 }
