@@ -31,11 +31,13 @@ import kotlin.math.abs
 /**
  * 丝滑优化 P0-2：ColorOS/iOS 式弹簧回弹（替代 Android 默认 stretch 拉伸）。
  *
- * 手感模型：
- * - 拖拽撞边：内容整体位移跟随手指，阻力随位移增大（橡皮筋），
- *   位移有硬上限钳制，越拉越沉但绝不无限累积；
- * - 松手/惯性撞边：剩余速度（钳制后）注入弹簧（dampingRatio 0.82、
- *   stiffness 280），带速度继承地弹回原位，轻微过冲后收敛；
+ * 手感模型（2026-12-14 用户反馈“太生硬”后调柔）：
+ * - 拖拽撞边：起步高跟手（阻力系数 0.78），位移越大阻力渐进增大
+ *   （橡皮筋，特征距离 160px），越拉越紧但起步不顿；反向推回时
+ *   按同一阻力曲线对称收回，拉出/推回手感一致；位移有硬上限钳制；
+ * - 松手/惯性撞边：剩余速度（钳制后）注入软弹簧（dampingRatio 0.70、
+ *   stiffness 120，固有频率约 11rad/s，约 0.55 秒收敛，带约 4% 的
+ *   轻微过冲），柔软减速弹回原位，接近 iOS/ColorOS 的回弹节奏；
  * - 位移只走 graphicsLayer translation（绘制阶段），不触发布局/重组，
  *   185Hz 下逐帧跟手。
  *
@@ -146,33 +148,48 @@ private class BounceOverscrollEffect : OverscrollEffect {
 
     /**
      * 反向拖拽收回回弹位移，返回被回弹消费的 delta。
-     * 消费量必须与 delta 同号（位移变化量 new-old），否则 remaining
-     * 会被反向放大，列表收到夸张的滚动量。
+     * 消费量必须与 delta 同号，否则 remaining 会被反向放大，
+     * 列表收到夸张的滚动量。
+     *
+     * 柔软化：推回时位移按与拉出相同的阻力曲线对称收回
+     * （手指移动 delta，位移只收回 delta×阻力系数），而不是 1:1
+     * 硬收——旧版拉出慢、推回快的不对称正是“生硬”感来源之一。
+     * 位移未收完前，全部手指位移都被回弹吸收（列表不滚动）；
+     * 收完后多出的部分才交给列表。
      */
     private fun consumeBounce(delta: Offset): Offset {
         val old = offset
-        val new = Offset(consumeAxis(old.x, delta.x), consumeAxis(old.y, delta.y))
-        offset = new
-        return new - old
+        val (newX, consumedX) = consumeAxis(old.x, delta.x)
+        val (newY, consumedY) = consumeAxis(old.y, delta.y)
+        offset = Offset(newX, newY)
+        return Offset(consumedX, consumedY)
     }
 
-    private fun consumeAxis(current: Float, delta: Float): Float {
-        if (current == 0f) return 0f
-        // delta 与位移同号 = 继续往外拉，交给 performScroll/leftover 处理；
-        // 异号 = 往回收，直接抵消位移但不越过零点。
-        return if ((current > 0f) == (delta > 0f)) current
-        else if (abs(delta) >= abs(current)) 0f
-        else current + delta
-    }
-
-    /** 橡皮筋阻力：位移越大，每像素手指移动换来的位移越少。 */
-    private fun rubberBand(leftover: Offset, current: Offset): Offset {
-        fun axis(delta: Float, cur: Float): Float {
-            val resistance = BASE_RESISTANCE / (1f + abs(cur) / RUBBER_BAND_RANGE)
-            return delta * resistance
+    /** 返回 (新位移, 被回弹消费的 delta)，消费量与 delta 同号。 */
+    private fun consumeAxis(current: Float, delta: Float): Pair<Float, Float> {
+        if (current == 0f || delta == 0f) return current to 0f
+        // delta 与位移同号 = 继续往外拉，交给 performScroll/leftover 处理。
+        if ((current > 0f) == (delta > 0f)) return current to 0f
+        // 异号 = 往回收：按当前阻力系数对称收回，不越过零点。
+        val resistance = axisResistance(current)
+        val shrink = abs(delta) * resistance
+        return if (shrink >= abs(current)) {
+            // 位移收完：消费掉收完所需的手指位移，其余交给列表滚动。
+            val needed = abs(current) / resistance
+            0f to (if (delta > 0f) needed else -needed)
+        } else {
+            (current + delta * resistance) to delta
         }
-        return Offset(axis(leftover.x, current.x), axis(leftover.y, current.y))
     }
+
+    /** 橡皮筋阻力系数：起步跟手，位移越大系数越小、越拉越紧。 */
+    private fun axisResistance(current: Float): Float =
+        BASE_RESISTANCE / (1f + abs(current) / RUBBER_BAND_RANGE)
+
+    private fun rubberBand(leftover: Offset, current: Offset): Offset = Offset(
+        leftover.x * axisResistance(current.x),
+        leftover.y * axisResistance(current.y),
+    )
 
     private fun springBack(initialVelocity: Offset) {
         springJob?.cancel()
@@ -189,7 +206,10 @@ private class BounceOverscrollEffect : OverscrollEffect {
                 withTimeoutOrNull(SPRING_TIMEOUT_MS) {
                     anim.animateTo(
                         targetValue = Offset.Zero,
-                        animationSpec = spring(dampingRatio = 0.82f, stiffness = 280f),
+                        animationSpec = spring(
+                            dampingRatio = SPRING_DAMPING_RATIO,
+                            stiffness = SPRING_STIFFNESS,
+                        ),
                         initialVelocity = initialVelocity,
                     ) {
                         offset = value.clamped()
@@ -215,10 +235,26 @@ private class BounceOverscrollEffect : OverscrollEffect {
     )
 
     private companion object {
-        const val BASE_RESISTANCE = 0.55f
-        const val RUBBER_BAND_RANGE = 320f
-        const val FLING_DISPLACE_SECONDS = 0.045f
-        const val MAX_FLING_DISPLACE = 140f
+        /**
+         * 拖拽起步跟手系数：手指移动 1px，内容先跟 0.78px（旧版 0.55，
+         * 一拉就沉、生硬）；随后随位移渐进收紧。
+         */
+        const val BASE_RESISTANCE = 0.78f
+
+        /** 阻力减半的特征位移（px）：拉出 160px 时系数降到约 0.39。 */
+        const val RUBBER_BAND_RANGE = 160f
+
+        /**
+         * 软弹簧：stiffness 120（旧版 280）固有频率约 11rad/s，
+         * dampingRatio 0.70（旧版 0.82）约 0.55 秒收敛、约 4% 轻微
+         * 过冲，柔软减速而非硬顿；仍远在 1.5 秒超时兜底之内。
+         */
+        const val SPRING_STIFFNESS = 120f
+        const val SPRING_DAMPING_RATIO = 0.70f
+
+        /** 惯性撞边初始位移：剩余速度×0.055 秒，上限 170px（旧版 0.045/140）。 */
+        const val FLING_DISPLACE_SECONDS = 0.055f
+        const val MAX_FLING_DISPLACE = 170f
         /** 回弹位移硬上限（px）：约一屏的 1/5 量级，绝不无限累积。 */
         const val MAX_OFFSET = 420f
         /** 弹簧初速上限（px/s）：防止极端惯性把位移甩到失控。 */
