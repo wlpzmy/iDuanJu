@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Velocity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -35,12 +36,16 @@ import kotlin.math.abs
  * - 拖拽撞边：起步高跟手（阻力系数 0.78），位移越大阻力渐进增大
  *   （橡皮筋，特征距离 160px），越拉越紧但起步不顿；反向推回时
  *   按同一阻力曲线对称收回，拉出/推回手感一致；位移有硬上限钳制；
- * - 快速滑动惯性撞边（smooth5 按官方契约重做）：applyToScroll 对
- *   Fling 只透传并如实返回消费量，剩余量不吸收——DefaultFlingBehavior
- *   靠“有未消费量”在撞边帧取消衰减动画并保留剩余速度；随后
- *   applyToFling 用剩余速度×0.45 作软弹簧初速，内容先被惯性带过
- *   边缘自然上提、减速，再柔和回落（dampingRatio 0.75、
- *   stiffness 55，约 0.85 秒收敛），无瞬时跳变、不拉弓；
+ * - 快速滑动惯性撞边（smooth6）：applyToScroll 对 Fling 逐帧把
+ *   leftover 按平方渐近橡皮筋累积成边缘位移（自然上提），但返回值
+ *   只报 performScroll 的如实消费量、绝不把 leftover 报成已消费——
+ *   DefaultFlingBehavior 靠“有未消费量”在撞边帧取消衰减动画；
+ *   随后 applyToFling 若已有累积位移就走软弹簧回落
+ *   （dampingRatio 0.75、stiffness 55，约 0.85 秒收敛），
+ *   performFling 的返回值（剩余速度，见下）只作弹簧初速参考、
+ *   不作唯一触发条件；无位移且剩余速度大时保留初速上提兜底。
+ *   若某容器不走 applyToFling，累积后 150ms 无新帧的静止看门狗
+ *   同样触发回落，无瞬时跳变、不拉弓；
  * - 位移只走 graphicsLayer translation（绘制阶段），不触发布局/重组，
  *   185Hz 下逐帧跟手。
  *
@@ -56,8 +61,13 @@ import kotlin.math.abs
  *   DefaultFlingBehavior 在 abs(delta-consumed)>0.5 时取消衰减并
  *   把剩余速度交给 applyToFling；返回全部消费使衰减动画撞边后
  *   继续空转把速度烧完，applyToFling 剩余速度≈0，无惯性上提。
- *   本版 Fling 不再逐帧累积、不赌 leftover 符号，只透传+剩余速度
- *   驱动弹簧；位移全程钳制在 ±MAX_OFFSET；
+ *   smooth5 改为只透传+剩余速度驱动弹簧仍实测失败（到底停死、
+ *   上抬全靠硬拽）：applyToFling 的 performFling 返回值本身就是
+ *   剩余速度（官方 AndroidOverscroll 直接拿它 onAbsorb），smooth5
+ *   误作已消费量用 velocity 减它，撞边时返回值≈传入速度、
+ *   相减≈0，弹簧从未触发。本版逐帧累积位移作主触发（返回值仍
+ *   如实、leftover 与 delta/位移同号有官方源码依据）、剩余速度
+ *   语义修正后只作初速参考；位移全程钳制在 ±MAX_OFFSET；
  * - 弹簧初速钳制，动画 2 秒超时强制归零；
  * - 任何异常都降级为位移归零，绝不向上抛、绝不闪退。
  */
@@ -73,6 +83,7 @@ private class BounceOverscrollEffect : OverscrollEffect {
 
     private var offset by mutableStateOf(Offset.Zero)
     private var springJob: Job? = null
+    private var flingSettleJob: Job? = null
     private val scope = CoroutineScope(Dispatchers.Main.immediate)
 
     override val isInProgress: Boolean
@@ -101,17 +112,33 @@ private class BounceOverscrollEffect : OverscrollEffect {
         performScroll: (Offset) -> Offset,
     ): Offset {
         val safeDelta = delta.sanitized()
-        if (source != NestedScrollSource.Drag) {
-            // Fling / SideEffect：只透传并如实返回消费量（官方契约）。
-            // Fling 撞边剩余量必须保持未消费，DefaultFlingBehavior
-            // 才会取消衰减动画、把剩余速度交给 applyToFling 驱动
-            // 上提；若在此吸收并返回全部消费，速度会被衰减动画
-            // 空转烧完，到底停死（smooth4 实测失败根因）。
+        if (source == NestedScrollSource.SideEffect) {
+            // 程序化滚动：只透传，不回弹。
             return performScroll(safeDelta)
         }
-        // 新拖拽打断回弹动画。
+        if (source == NestedScrollSource.Fling) {
+            // 惯性逐帧累积上提，但返回值只报 performScroll 的如实
+            // 消费量，绝不把 leftover 报成已消费：DefaultFlingBehavior
+            // 靠 abs(delta-consumed)>0.5 在撞边帧取消衰减动画；若返回
+            // 全部消费，衰减动画撞边后空转把速度烧完、到底停死
+            // （smooth4 实测失败根因）。符号依据官方 AndroidOverscroll
+            // 源码：leftover 与 delta 同号、位移平移同号即向外上提。
+            // 累积走平方渐近橡皮筋封顶 + ±MAX_OFFSET 硬上限，防
+            // smooth1 式无上限累积。verticalScroll 与 Lazy 均经
+            // Modifier.scrollable 的同一 overscroll 路径到此。
+            val consumed = performScroll(safeDelta)
+            val leftover = safeDelta - consumed
+            if (leftover != Offset.Zero) {
+                offset = (offset + flingRubberBand(leftover, offset)).clamped()
+                scheduleFlingSettle()
+            }
+            return consumed
+        }
+        // 新拖拽打断回弹动画与静止看门狗。
         springJob?.cancel()
         springJob = null
+        flingSettleJob?.cancel()
+        flingSettleJob = null
         // 已有回弹位移时，先用反向拖拽把位移收回，再交给列表滚动，
         // 避免内容与手指脱节。performScroll 必须恰好调用一次
         // （官方契约），remaining 为零时也要调用。
@@ -134,24 +161,26 @@ private class BounceOverscrollEffect : OverscrollEffect {
         velocity: Velocity,
         performFling: suspend (Velocity) -> Velocity,
     ) {
-        // 新惯性接管：停掉上一轮回弹弹簧（位移保留，继续上提/回落）。
+        // 新惯性接管：停掉上一轮回弹弹簧与静止看门狗（位移保留，
+        // 继续上提/回落；本函数即回落触发点，不再等看门狗）。
         springJob?.cancel()
         springJob = null
+        flingSettleJob?.cancel()
+        flingSettleJob = null
         val safeVelocity = Velocity(velocity.x.finite(), velocity.y.finite())
-        val consumed = performFling(safeVelocity)
-        val leftover = Velocity(
-            (safeVelocity.x - consumed.x.finite()).finite(),
-            (safeVelocity.y - consumed.y.finite()).finite(),
-        )
-        // performFling 内部衰减动画在撞边帧被取消，leftover 即撞边
-        // 时的剩余速度。符号依据官方实现：velocity.y<0 为向底部
-        // 惯性（bottomEffect.onAbsorb），leftover 与 delta/位移同号，
-        // 作弹簧初速即继续向外上提，随后被软弹簧柔和拉回；
-        // 不做瞬时位移跳变（旧版一松手立刻弹的来源）。
+        // performFling 的返回值本身就是剩余速度（官方
+        // AndroidOverscroll 直接拿它 onAbsorb），不是已消费量；
+        // smooth5 误用 velocity 减它，撞边时相减≈0、弹簧未触发。
+        // 本版主触发是 applyToScroll 已累积的位移，剩余速度只作
+        // 弹簧初速参考；无位移且剩余速度大时靠初速上提兜底。
+        // 符号依据官方实现：velocity.y<0 为向底部惯性
+        // （bottomEffect.onAbsorb），与 delta/位移同号，作弹簧初速
+        // 即继续向外上提，随后被软弹簧柔和拉回；不做瞬时位移跳变。
+        val leftover = performFling(safeVelocity)
         val initialVelocity = Offset(
-            (leftover.x * FLING_VELOCITY_FACTOR)
+            (leftover.x.finite() * FLING_VELOCITY_FACTOR)
                 .coerceIn(-MAX_SPRING_VELOCITY, MAX_SPRING_VELOCITY),
-            (leftover.y * FLING_VELOCITY_FACTOR)
+            (leftover.y.finite() * FLING_VELOCITY_FACTOR)
                 .coerceIn(-MAX_SPRING_VELOCITY, MAX_SPRING_VELOCITY),
         )
         if (offset == Offset.Zero &&
@@ -206,7 +235,38 @@ private class BounceOverscrollEffect : OverscrollEffect {
         leftover.y * axisResistance(current.y),
     )
 
+    /**
+     * 惯性累积橡皮筋：平方渐近封顶，系数随位移平方衰减，
+     * 累积总量天然收敛（剩余总位移 1000/3000/6000px 约上提
+     * 134/221/296px），再叠 ±MAX_OFFSET 硬上限，绝不无上限累积。
+     */
+    private fun flingRubberBand(leftover: Offset, current: Offset): Offset = Offset(
+        leftover.x * flingResistance(current.x),
+        leftover.y * flingResistance(current.y),
+    )
+
+    private fun flingResistance(current: Float): Float {
+        val ratio = 1f + abs(current) / FLING_RUBBER_RANGE
+        return FLING_BASE_RESISTANCE / (ratio * ratio)
+    }
+
+    /**
+     * 静止看门狗：惯性累积位移后若 150ms 无新帧、且 applyToFling
+     * 未被调用（个别容器路径差异），自行触发软弹簧回落；正常路径
+     * 下 applyToFling 紧随撞边帧到达并取消本看门狗。逐帧累积时
+     * 每帧重置计时，只在真正静止后触发。
+     */
+    private fun scheduleFlingSettle() {
+        flingSettleJob?.cancel()
+        flingSettleJob = scope.launch {
+            delay(FLING_SETTLE_DELAY_MS)
+            if (offset != Offset.Zero) springBack(initialVelocity = Offset.Zero)
+        }
+    }
+
     private fun springBack(initialVelocity: Offset) {
+        flingSettleJob?.cancel()
+        flingSettleJob = null
         springJob?.cancel()
         val start = offset.clamped()
         if (start == Offset.Zero && initialVelocity == Offset.Zero) {
@@ -275,6 +335,11 @@ private class BounceOverscrollEffect : OverscrollEffect {
          * 封顶后峰值约 120px 量级，柔和不拉弓。
          */
         const val FLING_VELOCITY_FACTOR = 0.45f
+        /** 惯性累积起步系数与平方渐近特征位移（px）。 */
+        const val FLING_BASE_RESISTANCE = 0.55f
+        const val FLING_RUBBER_RANGE = 70f
+        /** 惯性累积后静止多久触发看门狗回落（ms）。 */
+        const val FLING_SETTLE_DELAY_MS = 150L
         /** 初速低于此值且无位移时不触发微回弹。 */
         const val MIN_SPRING_VELOCITY = 45f
         /** 回弹位移硬上限（px）：约一屏的 1/5 量级，绝不无限累积。 */
