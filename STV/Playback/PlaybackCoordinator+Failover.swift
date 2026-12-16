@@ -633,7 +633,8 @@ extension PlaybackCoordinator {
                         self.tryEnqueuePreparedNext(after: i, token: token)
                     }
                 }
-            } else {
+            } else if !self.series.source.isTVBox {
+                // TVBox waits until the end is near (`tick`): resolving may need a hidden browser
                 if (try? await self.prepare(target)) != nil {
                     guard !Task.isCancelled, self.activation == token else { return }
                     self.tryEnqueuePreparedNext(after: i, token: token)
@@ -782,6 +783,7 @@ extension PlaybackCoordinator {
                 return false
             }()
             if connError || staleLocalHLS {
+                if series.source.isTVBox { TVBoxRuntime.ensureProxyAliveAsync() }
                 if case .direct(let u) = src, LocalHLSProxy.token(of: u.absoluteString) != nil {
                     _ = LocalHLSProxy.shared.ensureListening()
                     if let tok = prefetchTokens.removeValue(forKey: i) { LocalHLSProxy.shared.release(tok) }
@@ -820,7 +822,7 @@ extension PlaybackCoordinator {
             // If a spider/source tagged an extensionless URL as HLS but the HLS proxy failed (e.g. upstream
             // actually returned MP4/FLV), drop the stale HLS format hint so direct playback sniffs the real media.
             if var cur = chosen[i], MediaContainer.from(mime: cur.format) == .hls,
-               let rawURL = URL(string: cur.url) ?? cur.url.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed).flatMap(URL.init(string:)),
+               let rawURL = URL(string: cur.url) ?? TVBoxUrl.url(cur.url),
                MediaContainer.from(url: rawURL) != .hls {
                 cur.format = nil
                 chosen[i] = cur
@@ -1026,6 +1028,15 @@ extension PlaybackCoordinator {
                 }
                 guard let u = URL(string: s.url) else { throw ProviderError.invalid(s.url) }
                 return .remote(u, s.headers)
+            case _ where series.source.isTVBox:
+                // Any container, any host, often token-bound to one connection: only 点播 HLS goes through the proxy
+                // (ad filter, pre-buffer); everything else is opened directly by whichever core handles it.
+                try await LanPolicy.check(s.url, lan: s.lan)
+                guard let u = URL(string: s.url) ?? TVBoxUrl.url(s.url) else { throw ProviderError.invalid(s.url) }
+                if !bypass, series.source.tvboxLiveUID == nil, s.key.isEmpty, MediaContainer.of(u, stream: s) == .hls {
+                    if let proxied = await self?.prebuffered(s, budget: BufferSettings.budget(for: series.source), index: i) { return proxied }
+                }
+                return .remote(u, s.headers)
             case .mp4Clear, .hls, .hlsAES:
                 if s.kind == .mp4Clear, !series.source.isLongVideo,
                    let f = EpisodePlaybackLoader.cachedFile(vid: ep.vid, stream: s) {
@@ -1092,6 +1103,7 @@ extension PlaybackCoordinator {
         let direct = prefersDirectSource
         let keyData = s.key.isEmpty ? nil : Bytes.fromHex(s.key).map { Data($0) }
         switch s.kind {
+        case _ where series.source.isTVBox: proxied = LocalHLSProxy.shared.playlistURL(s.url, headers: s.headers, strip: false, budget: budget, lan: s.lan, direct: direct)
         case .hls: proxied = LocalHLSProxy.shared.playlistURL(s.url, headers: s.headers, strip: false, budget: budget, inlineManifest: s.hlsManifest, direct: direct)
         case .hlsAES: proxied = LocalHLSProxy.shared.playlistURL(s.url, headers: s.headers, strip: false, budget: budget, hlsKey: keyData, inlineManifest: s.hlsManifest, direct: direct)
         case .mp4Clear: proxied = LocalHLSProxy.shared.mp4URL(s.url, headers: s.headers, budget: budget, direct: direct)

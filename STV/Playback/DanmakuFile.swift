@@ -17,6 +17,8 @@ enum DanmakuFile {
             return HGDanmakuResult(items: Array(all.prefix(limit)), truncated: all.count > limit)
         } catch let e as SegmentFeed.Status {
             return HGDanmakuResult(items: [], error: "弹幕加载失败（HTTP \(e.code)）")
+        } catch let e as TVBoxError {
+            return HGDanmakuResult(items: [], error: e.message)
         } catch {
             return HGDanmakuResult(items: [], error: (error as? URLError)?.code == .dataLengthExceedsMaximum ? "弹幕文件过大" : "弹幕加载失败")
         }

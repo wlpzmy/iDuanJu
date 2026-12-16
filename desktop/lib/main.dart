@@ -23,7 +23,7 @@ Future<void> main() async {
     center: true,
     backgroundColor: Color(0xFF0A0A0C),
     titleBarStyle: TitleBarStyle.hidden,
-    title: 'i短剧',
+    title: 'i短剧完整版',
   );
   windowManager.waitUntilReadyToShow(windowOptions, () async {
     await windowManager.show();
@@ -77,7 +77,7 @@ class _IDuanJuDesktopAppState extends State<IDuanJuDesktopApp> {
       child: _shell,
       builder: (_, themeCfg, child) {
         return MaterialApp(
-          title: 'i短剧',
+          title: 'i短剧完整版',
           debugShowCheckedModeBanner: false,
           scrollBehavior: const DesktopScrollBehavior(),
           themeMode: themeCfg.mode,

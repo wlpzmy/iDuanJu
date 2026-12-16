@@ -202,13 +202,15 @@ class _DesktopShellState extends State<DesktopShell> {
               final inPlayer = ctrl.activeTab == NavTab.player || ctrl.miniDramaWindowMode;
               final inImmersive =
                   inPlayer ||
-                  (ctrl.activeTab == NavTab.comic && ctrl.comicImmersive);
+                  (ctrl.activeTab == NavTab.comic && ctrl.comicImmersive) ||
+                  (ctrl.activeTab == NavTab.tvbox && ctrl.tvImmersive);
               final viewingMusicNowPlayingTab = ctrl.activeTab == NavTab.music && ctrl.musicSubTab == 3;
               final showMiniMusic =
                   ctrl.currentTrack != null &&
                   !inPlayer &&
                   !ctrl.musicNowPlayingOpen &&
-                  !viewingMusicNowPlayingTab;
+                  !viewingMusicNowPlayingTab &&
+                  !(ctrl.activeTab == NavTab.tvbox && ctrl.tvImmersive);
 
               if (ctrl.activeTab != NavTab.player) {
                 _visitedTabs.add(ctrl.activeTab);
@@ -239,6 +241,8 @@ class _DesktopShellState extends State<DesktopShell> {
               const SingleActivator(LogicalKeyboardKey.f11): () {
                 if (ctrl.activeTab == NavTab.player && !ctrl.miniDramaWindowMode) {
                   ctrl.togglePlayerFullScreen();
+                } else if (ctrl.activeTab == NavTab.tvbox) {
+                  ctrl.setTvImmersive(!ctrl.tvImmersive);
                 }
               },
               const SingleActivator(LogicalKeyboardKey.escape): () {
@@ -256,6 +260,8 @@ class _DesktopShellState extends State<DesktopShell> {
                   ctrl.togglePlayerFullScreen(false);
                 } else if (ctrl.activeTab == NavTab.comic && ctrl.comicImmersive) {
                   ctrl.setComicImmersive(false);
+                } else if (ctrl.activeTab == NavTab.tvbox && ctrl.tvImmersive) {
+                  ctrl.setTvImmersive(false);
                 }
               },
             },
@@ -601,6 +607,7 @@ class _DesktopShellState extends State<DesktopShell> {
   static const _cachedTabs = <NavTab>[
     NavTab.home,
     NavTab.discover,
+    NavTab.tvbox,
     NavTab.comic,
     NavTab.novel,
     NavTab.music,
@@ -611,6 +618,7 @@ class _DesktopShellState extends State<DesktopShell> {
   Widget _buildTabWidget(NavTab tab, AppController ctrl) => switch (tab) {
     NavTab.home => HomeScreen(ctrl: ctrl),
     NavTab.discover => DiscoverScreen(ctrl: ctrl),
+    NavTab.tvbox => TvBoxScreen(ctrl: ctrl),
     NavTab.comic => ComicScreen(ctrl: ctrl),
     NavTab.novel => NovelScreen(ctrl: ctrl),
     NavTab.music => MusicScreen(ctrl: ctrl),

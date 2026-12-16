@@ -27,9 +27,30 @@ extension AppControllerSourcesExt on AppController {
     return list;
   }
 
-  /// All enabled visible video/shortdrama/comic/live sources sorted by user custom `homeSourceOrder`.
-  List<(String, String, String)> get allVideoSources =>
-      AppController.filterVideoSourceEntries(visiblePlugins, homeSourceOrder: settings.homeSourceOrder);
+  /// All enabled visible video/shortdrama/comic/live/MacCMS sources sorted by user custom `homeSourceOrder`.
+  List<(String, String, String)> get allVideoSources {
+    final out = AppController.filterVideoSourceEntries(visiblePlugins);
+    if (settings.enableMaccms || settings.enableTvbox) {
+      for (final s in maccmsSites) {
+        if (s.enabled && (!s.adult || settings.showAdult)) {
+          out.add((s.key, s.name, 'video'));
+        }
+      }
+    }
+    final order = settings.homeSourceOrder;
+    if (order.isNotEmpty) {
+      final rank = <String, int>{};
+      for (int i = 0; i < order.length; i++) {
+        rank[order[i]] = i;
+      }
+      out.sort((a, b) {
+        final ra = rank[a.$1] ?? 100000;
+        final rb = rank[b.$1] ?? 100000;
+        return ra.compareTo(rb);
+      });
+    }
+    return out;
+  }
 
   /// Sources displayed on the Home top bar (excludes sources folded into `hiddenHomeSources`; search still uses all).
   List<(String, String, String)> get videoSources {
@@ -355,9 +376,11 @@ extension AppControllerSourcesExt on AppController {
 
   Future<void> autoGroupHomeFolders() async {
     final all = allVideoSources;
-    final shorts = all.where((s) => s.$3 == 'shortdrama').map((s) => s.$1).toList();
-    final vods = all.where((s) => s.$3 == 'video').map((s) => s.$1).toList();
+    final cmsKeys = maccmsSites.map((e) => e.key).toSet();
+    final shorts = all.where((s) => !cmsKeys.contains(s.$1) && s.$3 == 'shortdrama').map((s) => s.$1).toList();
+    final vods = all.where((s) => !cmsKeys.contains(s.$1) && s.$3 == 'video').map((s) => s.$1).toList();
     final lives = all.where((s) => s.$3 == 'live').map((s) => s.$1).toList();
+    final cms = all.where((s) => cmsKeys.contains(s.$1)).map((s) => s.$1).toList();
 
     final folders = <HomeFolderConfig>[];
     if (shorts.length >= 2) {
@@ -375,6 +398,11 @@ extension AppControllerSourcesExt on AppController {
         HomeFolderConfig(id: 'f_auto_live', name: '直播', icon: 'live', sourceKeys: lives, lastActiveKey: lives.first),
       );
     }
+    if (cms.length >= 2) {
+      folders.add(
+        HomeFolderConfig(id: 'f_auto_cms', name: '采集站', icon: 'server', sourceKeys: cms, lastActiveKey: cms.first),
+      );
+    }
     if (folders.isEmpty) {
       showToast('同类型片源不足 2 个，暂无需自动归组');
       return;
@@ -385,7 +413,10 @@ extension AppControllerSourcesExt on AppController {
   }
 
   Future<void> disableSourceById(String id) async {
-    if (plugins.any((p) => p.id == id)) {
+    if (maccmsSites.any((s) => s.key == id)) {
+      await toggleMacCmsSite(id, false);
+      showToast('已停用采集站');
+    } else if (plugins.any((p) => p.id == id)) {
       await togglePlugin(id, false);
       showToast('已停用片源插件');
     }
@@ -394,7 +425,16 @@ extension AppControllerSourcesExt on AppController {
   Future<void> disableFolderSourcesBatch(String folderId) async {
     final folder = settings.homeFolders.where((f) => f.id == folderId).firstOrNull;
     if (folder == null || folder.sourceKeys.isEmpty) return;
-    for (final pid in folder.sourceKeys) {
+    final cmsSet = maccmsSites.map((s) => s.key).toSet();
+    final pIds = <String>[];
+    for (final k in folder.sourceKeys) {
+      if (cmsSet.contains(k)) {
+        await toggleMacCmsSite(k, false);
+      } else {
+        pIds.add(k);
+      }
+    }
+    for (final pid in pIds) {
       await togglePlugin(pid, false);
     }
     showToast('已停用「${folder.name}」组内 ${folder.sourceKeys.length} 个片源');
@@ -455,9 +495,12 @@ extension AppControllerSourcesExt on AppController {
   Future<void> disableDeadTestedSources() async {
     final deadIds = sourceLatencyMs.entries.where((e) => e.value < 0).map((e) => e.key).toSet();
     if (deadIds.isEmpty) return;
+    final cmsSet = maccmsSites.map((s) => s.key).toSet();
     final pIds = <String>[];
     for (final id in deadIds) {
-      if (plugins.any((p) => p.id == id)) {
+      if (cmsSet.contains(id)) {
+        await toggleMacCmsSite(id, false);
+      } else if (plugins.any((p) => p.id == id)) {
         pIds.add(id);
       }
       sourceLatencyMs.remove(id);
@@ -802,6 +845,7 @@ extension AppControllerSourcesExt on AppController {
     final visible = <NavTab>[
       NavTab.home,
       NavTab.discover,
+      if (settings.enableTvbox) NavTab.tvbox,
       if (comicPlugins.isNotEmpty) NavTab.comic,
       if (novelPlugins.isNotEmpty) NavTab.novel,
       NavTab.music,
@@ -945,6 +989,12 @@ extension AppControllerSourcesExt on AppController {
         .toList();
     musicPlugins = ((data['musicPlugins'] as List?) ?? const [])
         .map((e) => MusicPluginConfig.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+    maccmsSites = ((data['maccmsSites'] as List?) ?? const [])
+        .map((e) => MacCmsSite.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+    liveSources = ((data['liveSources'] as List?) ?? const [])
+        .map((e) => LivePlaylistSource.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList();
     history = ((data['history'] as List?) ?? const [])
         .map((e) => WatchProgress.fromJson(Map<String, dynamic>.from(e as Map)))

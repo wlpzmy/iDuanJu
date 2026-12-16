@@ -3,16 +3,17 @@ import Foundation
 
 /// 同步恢复前后的状态指纹：内容一致就说明这一轮恢复没有实际改动，首页不必清缓存、也不必刷新。
 ///
-/// 覆盖恢复会改写的本机数据：参与同步的默认项、插件目录里每个文件的内容。
+/// 覆盖恢复会改写的本机数据：参与同步的默认项、插件目录里每个文件的内容、TVBox 配置。
 /// 只比路径或时间戳不够 —— 同版本插件被整体替换时 `index.json` 可能原样不动，只有脚本内容变了。
 struct HomeRestoreSnapshot: Equatable {
     /// 导出上限内的小文件才读内容做哈希，超出的只记长度。
     private static let maxHashedFileBytes = 8 << 20
+    private static let tvboxStateName = "tvbox_store_v2.json"
 
     private var defaults: String
     private var files: String
 
-    /// 默认项在内存里读；插件文件放后台线程读内容并哈希，主线程不做磁盘 I/O。
+    /// 默认项在内存里读；插件与 TVBox 文件放后台线程读内容并哈希，主线程不做磁盘 I/O。
     static func capture() async -> HomeRestoreSnapshot {
         let defaults = await MainActor.run { canonicalDefaults() }
         let files = await Task.detached(priority: .utility) { fileDigest() }.value
@@ -33,7 +34,8 @@ private extension HomeRestoreSnapshot {
     }
 
     static func fileDigest() -> String {
-        let lines = pluginFileSignatures()
+        let state = TVBoxStore.backupRoot.appendingPathComponent(tvboxStateName)
+        let lines = pluginFileSignatures() + ["tvbox/\(tvboxStateName)=\(signature(of: state, normalizeJSON: true) ?? "")"]
         return lines.sorted().joined(separator: "\n")
     }
 

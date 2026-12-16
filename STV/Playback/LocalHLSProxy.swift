@@ -565,7 +565,7 @@ final class LocalHLSProxy: @unchecked Sendable {
             return nil
         }()
         guard segs.count == 2, let encodedUpstream,
-              let upstream = Self.unb64(encodedUpstream), let url = URL(string: upstream) ?? upstream.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed).flatMap(URL.init(string:)),
+              let upstream = Self.unb64(encodedUpstream), let url = URL(string: upstream) ?? TVBoxUrl.url(upstream),
               url.scheme == "https" || url.scheme == "http" else { return reply(c, 404, "text/plain", Data(), head: isHead) }
         guard let rt = route(segs[0]) else { return reply(c, 404, "text/plain", Data(), head: isHead) }
         do { try await LanPolicy.check(upstream, lan: rt.lan) } catch { return reply(c, 403, "text/plain", Data(error.localizedDescription.utf8), head: isHead) }

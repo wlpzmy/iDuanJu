@@ -568,16 +568,16 @@ final class PluginTests: XCTestCase {
 
     func testSubscriptionRejectsForeignWithoutClobberingCache() throws {
         var sub = PluginSubscription(url: "https://example.org/sub.json")
-        try PluginInstaller.applySubscription(Data(#"{"name":"good","plugins":[{"id":"com.example.a","manifest":"a.json"}]}"#.utf8), to: &sub)
+        try PluginInstaller.applySubscription(Data(#"{"name":"good","plugins":[],"cms":[{"name":"Demo","api":"https://example.org/api"}]}"#.utf8), to: &sub)
         for text in [#"{}"#, #"{"sites":[],"spider":"https://example.org/a.jar"}"#,
                      #"{"sourceUrl":"https://example.org/rss","ruleArticles":"item"}"#,
-                     #"{"plugins":{}}"#, #"{"plugins":null}"#] {
+                     #"{"plugins":{},"cms":[]}"#, #"{"plugins":[],"cms":null}"#] {
             XCTAssertThrowsError(try PluginInstaller.applySubscription(Data(text.utf8), to: &sub))
             XCTAssertEqual(sub.name, "good")
-            XCTAssertEqual(sub.plugins.count, 1)
+            XCTAssertEqual(sub.cms.count, 1)
         }
-        try PluginInstaller.applySubscription(Data(#"{"plugins":[]}"#.utf8), to: &sub)
-        XCTAssertTrue(sub.plugins.isEmpty, "an explicitly empty idj1 subscription is still valid")
+        try PluginInstaller.applySubscription(Data(#"{"plugins":[],"cms":[]}"#.utf8), to: &sub)
+        XCTAssertTrue(sub.cms.isEmpty, "an explicitly empty idj1 subscription is still valid")
     }
 
     // MARK: bundled comic plugins against saved pages (offline)
@@ -721,6 +721,103 @@ final class PluginTests: XCTestCase {
         XCTAssertEqual(p?.url.absoluteString, "https://img.example.com/1.jpg?x=1")
         XCTAssertEqual(p?.headers, ["Referer": "https://example.com/"])
         XCTAssertEqual(p?.transform?["segments"] as? Int, 4)
+    }
+
+    // MARK: 苹果 CMS
+
+    private func tvboxConfig(_ text: String) throws -> TVBoxConfig {
+        guard case .config(let c) = try TVBoxConfig.parse(text, "") else { throw TVBoxError("not a config") }
+        return c
+    }
+
+    /// Every site of a pasted TVBox config is kept for the TVBox page: nothing is dropped or sent to 采集站 any more.
+    func testTVBoxConfigKeepsEverySiteKind() throws {
+        let config = try tvboxConfig(#"{"name":"demo","sites":[{"name":"CMS","type":1,"api":"http://cms.example/api.php/provide/vod/"},{"name":"jar","type":3,"api":"csp_demo"},{"name":"dup","type":1,"api":"https://cms.example/api.php/provide/vod/"}],"spider":"https://example.org/a.jar"}"#)
+        XCTAssertEqual(config.name, "demo")
+        XCTAssertEqual(config.sites.map(\.name), ["CMS", "jar", "dup"])
+        XCTAssertEqual(config.sites.map(\.kind), [.cmsJson, .jar, .cmsJson])
+        XCTAssertEqual(config.sites[0].api, "http://cms.example/api.php/provide/vod/")
+        XCTAssertTrue(config.hasCode)
+    }
+
+    func testTVBoxLargeCatalogAndStandaloneLiveLists() throws {
+        let scripts = (0..<600).map { ["type": 3, "api": "csp_\($0)"] as [String: Any] }
+        let xml = ["type": 0, "api": "https://cms.example/vod/xml"] as [String: Any]
+        let live = ["name": "直播", "url": "https://cms.example/channels.m3u"]
+        let bytes = try JSONSerialization.data(withJSONObject: ["sites": scripts + [xml], "lives": [live, live]])
+        let catalog = try tvboxConfig(String(decoding: bytes, as: UTF8.self))
+        XCTAssertEqual(catalog.sites.count, 601)
+        XCTAssertEqual(catalog.sites.filter { $0.kind == .cmsXml }.map(\.api), ["https://cms.example/vod/xml"])
+        XCTAssertEqual(catalog.lives.map(\.url), ["https://cms.example/channels.m3u"])
+    }
+
+    /// Code-only configs import too, but ask for trust before anything runs.
+    func testPastedTVBoxConfigsAreRecognised() async throws {
+        let text = #"{"sites":[{"name":"jar","type":3,"api":"csp_demo"}],"spider":"x.jar"}"#
+        XCTAssertTrue(try tvboxConfig(text).hasCode)
+        guard case .tvbox(let pasted) = try await PluginInstaller.interpret("  " + text + "\n") else { return XCTFail("not recognised") }
+        XCTAssertEqual(pasted, text)
+        let repo = TVBoxRepo(RepoRecord(id: "r", name: "n", url: ""), try tvboxConfig(text))
+        XCTAssertTrue(repo.needsTrust)
+        XCTAssertFalse(repo.trusted)
+    }
+
+    @MainActor func testCMSCategoryRequestsKeepFullCategoryList() async throws {
+        NetGuard.resolverOverride = { _ in ["93.184.216.34"] }
+        let lock = NSLock()
+        var queries: [[String: String]] = []
+        PluginFixtures.responder = { request in
+            let pairs = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let query = Dictionary(uniqueKeysWithValues: pairs.map { ($0.name, $0.value ?? "") })
+            lock.lock(); queries.append(query); lock.unlock()
+            let payload: [String: Any] = query["t"] == "6"
+                ? ["code": 1, "pagecount": 2, "class": [["type_id": 6, "type_name": "动作片"]], "list": [["vod_id": 42, "vod_name": "测试影片"]]]
+                : ["code": 1, "class": [["type_id": 1, "type_name": "电影"], ["type_id": 6, "type_name": "动作片"]], "list": []]
+            return PluginFixtures.Reply(status: 200, body: try! JSONSerialization.data(withJSONObject: payload))
+        }
+        let site = try await CMSStore.shared.add(name: "Fixture", api: "https://cms-regression.example.com/api", adult: false)
+        defer { CMSStore.shared.remove(site.key) }
+        let provider = MacCMSProvider(source: site.source, site: site)
+        let page = try await provider.list(SiteCategory(id: "6", title: "动作片", path: "6"), page: 2)
+        XCTAssertEqual(page.items.first?.seriesId, "42")
+        lock.lock(); let recorded = queries; lock.unlock()
+        XCTAssertTrue(recorded.contains { $0["t"] == "6" && $0["pg"] == "2" }, "expected category t=6&pg=2 request in \(recorded)")
+        XCTAssertEqual(CMSStore.site(site.key)?.categories.count, 2)
+    }
+
+    static let cmsList: [String: Any] = [
+        "code": 1, "page": 1, "pagecount": 3, "total": 60,
+        "class": [["type_id": 1, "type_name": "电影"], ["type_id": 2, "type_name": "连续剧"], ["type_id": 9, "type_name": "萝莉"]],
+        "list": [
+            ["vod_id": 101, "vod_name": "示例电影", "vod_pic": "http://img.example.com/a.jpg", "vod_remarks": "HD", "type_name": "电影", "vod_actor": "甲,乙"],
+            ["vod_id": 102, "vod_name": "不该出现", "vod_pic": "", "type_name": "萝莉", "vod_remarks": ""]
+        ]
+    ]
+
+    func testMacCMSParsing() throws {
+        let src = DramaSource.cms("abc")
+        let cats = MacCMSProvider.parseCategories(Self.cmsList)
+        XCTAssertEqual(cats.map(\.name), ["电影", "连续剧"], "minors categories are dropped")
+        let page = MacCMSProvider.page(Self.cmsList, source: src, page: 1)
+        XCTAssertEqual(page.items.map(\.seriesId), ["101"])
+        XCTAssertEqual(page.items.first?.cover, "https://img.example.com/a.jpg")
+        XCTAssertTrue(page.hasMore)
+        let detail: [String: Any] = ["list": [[
+            "vod_id": 7, "vod_name": "剧", "vod_pic": "https://x/a.jpg", "type_name": "连续剧", "vod_content": "<p>简介&nbsp;</p>",
+            "vod_play_from": "share$$$m3u8a$$$mp4b",
+            "vod_play_url": "第1集$https://share.example.com/p/1#第2集$https://share.example.com/p/2$$$第1集$https://cdn.example.com/1/index.m3u8#第2集$https://cdn.example.com/2/index.m3u8$$$第1集$http://v.example.com/1.mp4"
+        ]]]
+        let d = try MacCMSProvider.parseDetail(detail, series: HGSeries(source: src, seriesId: "7", title: "", cover: ""), source: src)
+        XCTAssertEqual(d.episodes.count, 2, "longest direct line wins")
+        XCTAssertEqual(d.episodes.first?.page, "m3u8a")
+        let st = MacCMSProvider.streams(for: d.episodes[0])
+        XCTAssertEqual(st.map(\.url), ["https://cdn.example.com/1/index.m3u8", "http://v.example.com/1.mp4"], "alt lines keep the source scheme")
+        XCTAssertEqual(st.first?.kind, .hls)
+        let lines = MacCMSProvider.lines(from: "a$$$b", urls: "x$u1#y$u2$$$z$u3")
+        XCTAssertEqual(lines.map(\.name), ["a", "b"])
+        XCTAssertEqual(lines[0].eps.map(\.1), ["u1", "u2"])
+        XCTAssertThrowsError(try CMSStore.normalize("http://127.0.0.1/api.php"))
+        XCTAssertEqual(try CMSStore.normalize("http://cms.example.com/api.php/provide/vod/?ac=list"), "https://cms.example.com/api.php/provide/vod/")
     }
 
     // MARK: content filter

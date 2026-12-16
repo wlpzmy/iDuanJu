@@ -10,6 +10,7 @@ struct PluginSubscriptionDetailView: View {
 
     let subURL: String
     @ObservedObject private var store = PluginStore.shared
+    @ObservedObject private var cms = CMSStore.shared
     @ObservedObject private var gate = SourceGate.shared
     @Environment(\.dismiss) private var dismiss
 
@@ -162,6 +163,40 @@ struct PluginSubscriptionDetailView: View {
                             .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                             .listRowSeparator(.hidden)
                             .listRowBackground(CardSlice(first: idx == 0, last: idx == rows.count - 1).padding(.horizontal, 16))
+                    }
+                }
+
+                // CMS entries bundled in this subscription
+                let cmsEntries = gate.enableCMS ? sub.cms.filter { !($0.adult ?? false) || gate.unlocked } : []
+                if !cmsEntries.isEmpty {
+                    Text("包含采集站（\(cmsEntries.count)）")
+                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(STVTheme.secondary)
+                        .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 4)
+                        .listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
+                    ForEach(Array(cmsEntries.enumerated()), id: \.element.id) { idx, c in
+                        HStack(spacing: 10) {
+                            IconWell(systemName: "server.rack", size: 30, corner: 8, tint: STVTheme.secondary, ground: STVTheme.glass)
+                            Text(c.name).font(.system(size: 14.5, weight: .medium)).foregroundStyle(STVTheme.text).lineLimit(1)
+                            Spacer(minLength: 4)
+                            if cms.sites.contains(where: { $0.api == (try? CMSStore.normalize(c.api)) }) {
+                                Text("已添加").font(.system(size: 12)).foregroundStyle(STVTheme.tertiary)
+                            } else {
+                                Button {
+                                    Task {
+                                        do {
+                                            try await cms.add(name: c.name, api: c.api, adult: c.adult ?? false, origin: "订阅：" + sub.url)
+                                            message = "已添加采集站 \(c.name)"
+                                        } catch { message = error.localizedDescription }
+                                    }
+                                } label: { MiniButtonLabel(title: "添加") }
+                                    .buttonStyle(PressScale())
+                            }
+                        }
+                        .padding(.vertical, 10).padding(.horizontal, 14)
+                        .overlay(alignment: .top) { if idx > 0 { Hairline().padding(.leading, 52) } }
+                        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(CardSlice(first: idx == 0, last: idx == cmsEntries.count - 1).padding(.horizontal, 16))
                     }
                 }
             } else {
@@ -473,8 +508,8 @@ struct PasteSheet: View {
     let done: (String?) -> Void
     @State private var text = ""
     var body: some View {
-        DSSheet("粘贴插件", subtitle: "支持 .idjplugin、M3U 频道列表或插件 / 订阅链接", onClose: { done(nil) }) {
-            DSTextEditor(placeholder: "粘贴 .idjplugin、M3U 频道列表或插件 / 订阅链接", text: $text, mono: true)
+        DSSheet("粘贴插件", subtitle: "支持 .idjplugin、M3U 频道列表、TVBox JSON 或插件 / 订阅链接", onClose: { done(nil) }) {
+            DSTextEditor(placeholder: "粘贴 .idjplugin、M3U 频道列表、TVBox JSON 或插件 / 订阅链接", text: $text, mono: true)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .padding(.horizontal, 20)
         } footer: {
@@ -486,6 +521,56 @@ struct PasteSheet: View {
             .buttonStyle(PressScale(scale: 0.98))
         }
         .dsSheetChrome([.large])
+    }
+}
+
+struct AddCMSSheet: View {
+    let done: (String?) -> Void
+    @State private var name = ""
+    @State private var api = ""
+    @State private var adult = false
+    @State private var busy = false
+    @State private var error: String?
+    @ObservedObject private var gate = SourceGate.shared
+    var body: some View {
+        DSSheet("添加采集站", onClose: { done(nil) }) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    DSTextField("名称（可选）", text: $name, icon: "tag")
+                    DSTextField("https://…/api.php/provide/vod/", text: $api, icon: "link", id: "cms.api")
+                        .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                    if gate.unlocked {
+                        Toggle(isOn: $adult) { Text("成人内容（隐藏在片源管理之后）").dsFont(15).foregroundStyle(STVTheme.text) }
+                            .toggleStyle(DSSwitch()).padding(.vertical, 6)
+                    }
+                    Text("苹果 CMS v10 采集接口。添加时会请求一次 ?ac=list 验证；http 地址会自动改用 https。")
+                        .dsFont(12, relativeTo: .caption).foregroundStyle(STVTheme.tertiary).lineSpacing(3)
+                    if let error { Text(error).dsFont(13, relativeTo: .footnote).foregroundStyle(DSTone.danger) }
+                }
+                .padding(.horizontal, 20).padding(.bottom, 12)
+            }
+        } footer: {
+            DSSheetFooter {
+                Button(action: add) {
+                    ZStack {
+                        PillButtonLabel(title: busy ? "" : "添加", expand: true)
+                        if busy { DSSpinner(size: 18, tint: STVTheme.onAccent) }
+                    }
+                }
+                .disabled(busy || api.isEmpty).opacity(api.isEmpty ? 0.4 : 1)
+            }
+            .buttonStyle(PressScale(scale: 0.98))
+        }
+        .dsSheetChrome([.medium, .large])
+    }
+
+    private func add() {
+        busy = true; error = nil
+        Task {
+            do { let s = try await CMSStore.shared.add(name: name, api: api, adult: adult); done("已添加采集站 \(s.name)（\(s.categories.count) 个分类）") }
+            catch { self.error = error.localizedDescription }
+            busy = false
+        }
     }
 }
 

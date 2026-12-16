@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>i短剧</string>
+	<string>i短剧完整版</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -34,7 +34,7 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>用于解锁「片源管理」里隐藏的长视频片源</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>用于连接局域网内的媒体服务与片源</string>
+	<string>用于连接同一局域网里你配对的安卓设备（TVBox JAR 桥接）和局域网里的片源</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>用于把你下载的图片和视频保存到相册</string>
 	<key>UIApplicationSceneManifest</key>

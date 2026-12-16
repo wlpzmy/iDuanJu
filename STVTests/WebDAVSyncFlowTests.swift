@@ -6,12 +6,14 @@ import XCTest
 final class WebDAVSyncFlowTests: XCTestCase {
     private static let localKey = "stv.synctest.local"
     private static let remoteKey = "stv.synctest.remote"
+    private static let cmsKey = "stv.cms.sites"
     private static let tgKey = "stv.tg.channels"
 
     private var savedTransport: (any WebDAVTransport)?
     private var savedBaseStore: SyncBaseStore?
     private var savedCache: Sync2Cache?
     private var savedConfig: (url: String, user: String, password: String, folder: String, auto: Bool)?
+    private var savedCMS: Data?
     private var savedTG: Data?
 
     override func setUp() async throws {
@@ -20,6 +22,7 @@ final class WebDAVSyncFlowTests: XCTestCase {
         savedBaseStore = sync.baseStore
         savedCache = sync.sync2Cache
         savedConfig = (sync.serverURL, sync.username, sync.password, sync.remoteFolder, sync.autoSync)
+        savedCMS = UserDefaults.standard.data(forKey: Self.cmsKey)
         savedTG = UserDefaults.standard.data(forKey: Self.tgKey)
         sync.serverURL = "https://dav.example.invalid/dav"
         sync.username = "tester"
@@ -42,6 +45,8 @@ final class WebDAVSyncFlowTests: XCTestCase {
         }
         UserDefaults.standard.removeObject(forKey: Self.localKey)
         UserDefaults.standard.removeObject(forKey: Self.remoteKey)
+        UserDefaults.standard.set(savedCMS, forKey: Self.cmsKey)
+        CMSStore.shared.reloadFromDefaults()
         UserDefaults.standard.set(savedTG, forKey: Self.tgKey)
         TGStore.shared.reloadFromDefaults()
     }
@@ -69,6 +74,24 @@ final class WebDAVSyncFlowTests: XCTestCase {
         _ = try await WebDAVSync.shared.syncNow()
         XCTAssertEqual(defaults.string(forKey: Self.remoteKey), "from-peer", "云端改的设置照常拉下来")
         XCTAssertEqual(defaults.string(forKey: Self.localKey), "v2")
+    }
+
+    func testRemoteTombstoneRemovesLocalCMSSite() async throws {
+        let server = InMemoryWebDAV()
+        WebDAVSync.shared.transport = server
+        let sites = [CMSSite(key: "ut-sync-a", name: "A", api: "https://a.example/api"), CMSSite(key: "ut-sync-b", name: "B", api: "https://b.example/api")]
+        UserDefaults.standard.set(try JSONEncoder().encode(sites), forKey: Self.cmsKey)
+        CMSStore.shared.reloadFromDefaults()
+        _ = try await WebDAVSync.shared.syncNow()
+
+        try await server.editArchive { archive in
+            archive.portable?.cmsSites?.removeAll { $0.key == "ut-sync-b" }
+            archive.portable?.configTombstones = ["cmsSites": ["ut-sync-b": Int64(Date().timeIntervalSince1970 * 1000)]]
+        }
+        _ = try await WebDAVSync.shared.syncNow()
+        XCTAssertEqual(CMSStore.shared.sites.map(\.key), ["ut-sync-a"], "删除记录删掉对应的采集站")
+        let uploaded = try await server.archive()
+        XCTAssertNotNil(uploaded.portable?.configTombstones?["cmsSites"]?["ut-sync-b"], "删除记录继续带上")
     }
 
     func testRemoteTombstoneRemovesMixedCaseTGChannel() async throws {

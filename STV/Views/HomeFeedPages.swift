@@ -34,7 +34,7 @@ struct HomeSourceOrderRows: View {
                         .lineLimit(1)
                         .layoutPriority(1)
                     if case .site(let s) = item {
-                        DSTag(text: s.isLivePlugin ? "直播" : (s.pluginID != nil ? "插件" : "内置"))
+                        DSTag(text: s.isLivePlugin ? "直播" : (s.pluginID != nil ? "插件" : (s.cmsKey != nil ? "采集站" : "内置")))
                     }
                     Spacer(minLength: 4)
                     if let onHide = onHideFromHome, item.canHideFromHome {
@@ -202,7 +202,7 @@ struct HomeTopEntryOrderRows: View {
                             .lineLimit(1)
                             .layoutPriority(1)
                         if case .site(let s) = item {
-                            DSTag(text: s.isLivePlugin ? "直播" : (s.pluginID != nil ? "插件" : "内置"))
+                            DSTag(text: s.isLivePlugin ? "直播" : (s.pluginID != nil ? "插件" : (s.cmsKey != nil ? "采集站" : "内置")))
                         }
                     }
 
@@ -436,6 +436,8 @@ struct HomeFeedPage: View {
         if case .site(let src) = tab {
             if let pid = src.pluginID {
                 PluginEditorialFeed(source: src, pluginID: pid, isPrimary: isPrimary)
+            } else if src.cmsKey != nil {
+                DynamicSiteFeed(source: src, isPrimary: isPrimary)
             } else {
                 rankFeed
             }
@@ -941,7 +943,7 @@ private struct DynamicSiteFeed: View {
                         DSEmptyState(
                             filterActive ? "暂无符合条件的影片" : "该分类暂无内容",
                             systemImage: filterActive ? "line.3.horizontal.decrease.circle" : "rectangle.stack",
-                            message: filterActive ? "试试放宽地区、年份或分类筛选条件，或点「重置」查看全部。" : "请切换其他具体分类或稍后重试。"
+                            message: filterActive ? "试试放宽地区、年份或分类筛选条件，或点「重置」查看全部。" : "部分采集站的父分类不直接提供资源，请选择动作片、国产剧等具体分类。"
                         )
                     } else {
                         if showHero {
@@ -1234,6 +1236,15 @@ private struct DynamicSiteFeed: View {
     }
 
     private static func loadCategories(_ source: DramaSource) async -> [SiteCategory] {
+        if let key = source.cmsKey {
+            var stored = CMSStore.site(key)?.categories ?? []
+            if let site = CMSStore.site(key), let fresh = try? await MacCMSProvider.fetchCategories(api: site.api), !fresh.isEmpty {
+                stored = fresh
+                await MainActor.run { CMSStore.shared.cacheCategories(key, fresh) }
+            }
+            let latest = SiteCategory(id: "", title: "最新", path: "")
+            return [latest] + stored.map { SiteCategory(id: $0.id, title: $0.name, path: $0.id) }
+        }
         let fallback = SiteCategory(id: "", title: "推荐", path: "")
         guard let provider = Sites.provider(source) else { return [fallback] }
         let cats = provider.categories

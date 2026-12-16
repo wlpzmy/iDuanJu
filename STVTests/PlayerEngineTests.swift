@@ -143,6 +143,27 @@ final class PlayerEngineTests: XCTestCase {
         XCTAssertEqual(try c("https://v3-vod.hongguoduanju.com/abc123?mime_type=video_mp4&br=1200"), .mp4)
     }
 
+    func testTVBoxStreamFormatPrefersExplicitContainerOverBoilerplateSpiderHint() {
+        // Explicit path extensions win over generic spider boilerplate formats.
+        let mkv = TVBoxEngine.resolveStreamFormat(url: "https://cdn.example.com/movie.mkv?token=1", spiderFormat: "application/x-mpegURL")
+        XCTAssertFalse(mkv.hls)
+        XCTAssertEqual(mkv.mime, "video/x-matroska")
+
+        let mp4 = TVBoxEngine.resolveStreamFormat(url: "https://cdn.example.com/ep1.mp4", spiderFormat: "application/x-mpegURL")
+        XCTAssertFalse(mp4.hls)
+        XCTAssertEqual(mp4.mime, "video/mp4")
+
+        // Unknown spider hint ("application/octet-stream") falls back to URL HLS markers.
+        let hls = TVBoxEngine.resolveStreamFormat(url: "https://m3u8.example.com/m3u8/109301?auth=1&.m3u8", spiderFormat: "application/octet-stream")
+        XCTAssertTrue(hls.hls)
+        XCTAssertEqual(hls.mime, "application/x-mpegURL")
+
+        // Extensionless stream still honors valid spider MIME hint.
+        let live = TVBoxEngine.resolveStreamFormat(url: "https://live.example.com/channel/1", spiderFormat: "application/x-mpegURL")
+        XCTAssertTrue(live.hls)
+        XCTAssertEqual(live.mime, "application/x-mpegURL")
+    }
+
     func testContainerSniffing() {
         XCTAssertEqual(MediaContainer.sniff(Data("\u{FEFF}#EXTM3U\n#EXTINF:1,\n".utf8)), .hls)
         XCTAssertEqual(MediaContainer.sniff(Data([0, 0, 0, 0x20]) + Data("ftypisom".utf8)), .mp4)

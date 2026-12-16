@@ -90,6 +90,7 @@ enum HomeSource: Hashable, Identifiable {
         case .site(let s):
             if s.isLivePlugin { return "直播" }
             if s.pluginID != nil { return "插件" }
+            if s.cmsKey != nil { return "采集站" }
             return "内置"
         }
     }
@@ -97,6 +98,8 @@ enum HomeSource: Hashable, Identifiable {
     @MainActor static var defaultAll: [HomeSource] {
         let g = SourceGate.shared
         let sites = g.visibleSites.filter { s in
+            // CMS sites imported from a TVBox config live on the TVBox page, not Home.
+            if let k = s.cmsKey, let site = CMSStore.site(k), site.origin == "TVBox" || site.origin.hasPrefix("TVBox") { return false }
             guard let pid = s.pluginID, s.isLivePlugin else { return true }
             return PluginRuntime.supportsCapability(pid, "home") || PluginRuntime.supportsCapability(pid, "category")
         }

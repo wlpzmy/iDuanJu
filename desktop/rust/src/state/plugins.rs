@@ -1,8 +1,9 @@
 use super::helpers::{opt_str_field, str_field, str_vec};
 use super::CoreEngine;
+use crate::maccms_tvbox::{cms_site_key, normalize_maccms_api};
 use crate::models::{
-    InstalledPlugin, MediaItem, PluginArchive, PluginManifest, PluginSubscription, PluginSubscriptionEntry,
-    PluginType,
+    InstalledPlugin, MacCmsSite, MediaItem, PluginArchive, PluginManifest, PluginSubscription,
+    PluginSubscriptionEntry, PluginType,
 };
 use crate::plugin_runtime::{cookie_header_for_url, load_plugin_cookies};
 use crate::proxy::{cover_pipeline_required, ProxyTicket};
@@ -405,6 +406,51 @@ impl CoreEngine {
         Err(("E_PARSE".into(), "无法识别的插件包或 manifest 格式".into()))
     }
 
+    /// 导入订阅 JSON 里的 `cms: [...]` 采集站（去重、私网拦截与插件 URL 同规则），返回新增数。
+    fn import_subscription_cms(&self, val: &Value, sub_name: &str) -> usize {
+        let mut cms_added = 0usize;
+        if let Some(cms_arr) = val.get("cms").and_then(|v| v.as_array()) {
+            let mut s = self.store.write();
+            let allow_insecure = s.state.settings.allow_insecure_plugin_urls;
+            for c in cms_arr {
+                let api = normalize_maccms_api(&str_field(c.get("api")));
+                let Ok(u) = Url::parse(&api) else { continue };
+                if !allow_insecure && is_blocked_private_host(u.host_str().unwrap_or("")) {
+                    continue;
+                }
+                let raw_key = str_field(c.get("key"));
+                let key = if raw_key.is_empty() {
+                    cms_site_key(&api)
+                } else {
+                    raw_key
+                };
+                if s.state
+                    .maccms_sites
+                    .iter()
+                    .any(|x| x.key == key || normalize_maccms_api(&x.api) == api)
+                {
+                    continue;
+                }
+                let name = str_field(c.get("name"));
+                s.state.maccms_sites.push(MacCmsSite {
+                    key,
+                    name: if name.is_empty() {
+                        u.host_str().unwrap_or("采集站").to_string()
+                    } else {
+                        name
+                    },
+                    api,
+                    adult: c.get("adult").and_then(|v| v.as_bool()).unwrap_or(false),
+                    enabled: true,
+                    origin: Some(sub_name.to_string()),
+                });
+                cms_added += 1;
+            }
+            let _ = s.save();
+        }
+        cms_added
+    }
+
     pub(super) async fn install_from_url(&self, url_str: &str) -> Result<Value, (String, String)> {
         let (parsed, text) = self.fetch_plugin_url_text(url_str).await?;
         let val: Value = serde_json::from_str(&text)
@@ -429,8 +475,10 @@ impl CoreEngine {
                 serde_json::to_string(&archive).map_err(|e| ("E_INTERNAL".into(), e.to_string()))?;
             return self.install_plugin_archive_text(&arch_text, Some(url_str.to_string()));
         }
-        // Case 3: Subscription JSON `{ name, plugins: [...] }`
-        if val.get("plugins").and_then(|v| v.as_array()).is_some() {
+        // Case 3: Subscription JSON `{ name, plugins: [...], cms: [...] }`
+        if val.get("plugins").and_then(|v| v.as_array()).is_some()
+            || val.get("cms").and_then(|v| v.as_array()).is_some()
+        {
             let sub_name = val
                 .get("name")
                 .and_then(|v| v.as_str())
@@ -453,6 +501,7 @@ impl CoreEngine {
                     }
                 }
             }
+            let cms_added = self.import_subscription_cms(&val, &sub_name);
             let sub = PluginSubscription {
                 url: url_str.to_string(),
                 name: sub_name,
@@ -460,6 +509,7 @@ impl CoreEngine {
                 plugin_count: entries.len(),
                 entries,
                 last_error: None,
+                cms_count: cms_added,
             };
             {
                 let mut s = self.store.write();
@@ -467,7 +517,7 @@ impl CoreEngine {
                 s.state.subscriptions.push(sub.clone());
                 let _ = s.save();
             }
-            return Ok(json!({ "installed": installed_list, "subscription": sub }));
+            return Ok(json!({ "installed": installed_list, "cmsAdded": cms_added, "subscription": sub }));
         }
         Err(("E_PARSE".into(), "无法识别的插件或订阅格式".into()))
     }
@@ -504,7 +554,9 @@ impl CoreEngine {
                 return (0, 1, Some(msg));
             }
         };
-        if val.get("plugins").and_then(|v| v.as_array()).is_none() {
+        if val.get("plugins").and_then(|v| v.as_array()).is_none()
+            && val.get("cms").and_then(|v| v.as_array()).is_none()
+        {
             let msg = "订阅文件缺少 plugins 列表".to_string();
             let mut s = self.store.write();
             if let Some(sub) = s.state.subscriptions.iter_mut().find(|x| x.url == url_str) {
@@ -521,6 +573,15 @@ impl CoreEngine {
             .filter(|s| !s.trim().is_empty())
             .map(|s| s.trim().to_string());
         let entries = parse_subscription_entries(&val, &parsed);
+        let _cms_added = self.import_subscription_cms(
+            &val,
+            sub_name.as_deref().unwrap_or("插件订阅"),
+        );
+        let cms_total = val
+            .get("cms")
+            .and_then(|v| v.as_array())
+            .map(|a| a.len())
+            .unwrap_or(0);
         let installed_versions: HashMap<String, String> = {
             let mut s = self.store.write();
             if let Some(sub) = s.state.subscriptions.iter_mut().find(|x| x.url == url_str) {
@@ -529,6 +590,7 @@ impl CoreEngine {
                 }
                 sub.entries = entries.clone();
                 sub.plugin_count = entries.len();
+                sub.cms_count = cms_total;
                 sub.updated_at_ms = now_ms;
                 sub.last_error = None;
             } else {
@@ -539,6 +601,7 @@ impl CoreEngine {
                     plugin_count: entries.len(),
                     entries: entries.clone(),
                     last_error: None,
+                    cms_count: cms_total,
                 });
             }
             let _ = s.save();

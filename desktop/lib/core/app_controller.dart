@@ -25,7 +25,7 @@ part 'controller/app_controller_comic_music.dart';
 part 'controller/app_controller_plugins.dart';
 part 'controller/app_controller_telegram.dart';
 
-enum NavTab { home, discover, player, comic, novel, music, telegram, plugins }
+enum NavTab { home, discover, player, tvbox, comic, novel, music, telegram, plugins }
 
 class NextDramaRecommendation {
   final MediaItem item;
@@ -100,6 +100,8 @@ class AppController extends ChangeNotifier {
   List<InstalledPlugin> plugins = [];
   List<PluginSubscription> subscriptions = [];
   List<MusicPluginConfig> musicPlugins = [];
+  List<MacCmsSite> maccmsSites = [];
+  List<LivePlaylistSource> liveSources = [];
   List<WatchProgress> history = [];
   List<FavoriteMedia> favorites = [];
   List<MusicTrack> musicFavorites = [];
@@ -317,6 +319,9 @@ class AppController extends ChangeNotifier {
   final Map<String, List<ComicImageItem>> _comicChapterCache = {};
   final Set<String> _prefetchingComicChapters = {};
   final Set<String> _prefetchedComicImageUrls = {};
+
+  // TVBox Immersive Theater state
+  bool tvImmersive = false;
 
   // Yimeng Music (`media_kit` audio engine + Unified 5-source Music Hub)
   late final Player musicPlayer;
@@ -1144,7 +1149,7 @@ class AppController extends ChangeNotifier {
       await _configureMpvProperties(useHardware: settings.hardwareDecode);
       await _applyMusicEqPreset(settings.musicEqPreset);
       if (!settings.onboardingCompleted) {
-        if (plugins.isNotEmpty || musicPlugins.isNotEmpty) {
+        if (plugins.isNotEmpty || maccmsSites.isNotEmpty || musicPlugins.isNotEmpty) {
           // Existing users who already configured sources skip first-launch guide silently
           unawaited(updateSettings(settings.copyWith(onboardingCompleted: true)));
         } else {
@@ -1187,6 +1192,7 @@ class AppController extends ChangeNotifier {
   static const List<NavTab> defaultRailTabOrder = [
     NavTab.home,
     NavTab.discover,
+    NavTab.tvbox,
     NavTab.comic,
     NavTab.novel,
     NavTab.music,
@@ -1197,6 +1203,7 @@ class AppController extends ChangeNotifier {
   static String navTabCanonicalKey(NavTab tab) => switch (tab) {
     NavTab.home => 'home',
     NavTab.discover => 'discover',
+    NavTab.tvbox => 'tvbox',
     NavTab.comic => 'comic',
     NavTab.novel => 'novel',
     NavTab.music => 'music',
@@ -1208,6 +1215,7 @@ class AppController extends ChangeNotifier {
   static NavTab? navTabFromCanonicalKey(String key) => switch (key.trim()) {
     'home' => NavTab.home,
     'discover' => NavTab.discover,
+    'tvbox' => NavTab.tvbox,
     'comic' => NavTab.comic,
     'novel' => NavTab.novel,
     'music' => NavTab.music,
@@ -1219,6 +1227,7 @@ class AppController extends ChangeNotifier {
   static String defaultNavTabLabel(NavTab tab) => switch (tab) {
     NavTab.home => '首页',
     NavTab.discover => '找剧',
+    NavTab.tvbox => 'TVBox',
     NavTab.comic => '漫画',
     NavTab.novel => '小说',
     NavTab.music => '音乐',

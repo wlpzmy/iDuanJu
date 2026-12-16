@@ -44,7 +44,8 @@ struct PendingInstall: Identifiable {
     var isUpdate: Bool { existing != nil }
 }
 
-/// A subscription list: `{ "name": "...", "plugins": [ { "id", "name", "manifest", "type", "adult", "version", "description" } ] }`.
+/// A subscription list: `{ "name": "...", "plugins": [ { "id", "name", "manifest", "type", "adult", "version", "description" } ],
+/// "cms": [ { "name", "api", "adult" } ] }`.
 struct PluginSubscription: Codable, Hashable, Identifiable {
     struct Entry: Codable, Hashable, Identifiable {
         var id: String
@@ -55,9 +56,16 @@ struct PluginSubscription: Codable, Hashable, Identifiable {
         var version: String?
         var description: String?
     }
+    struct CMSEntry: Codable, Hashable, Identifiable {
+        var name: String
+        var api: String
+        var adult: Bool?
+        var id: String { api }
+    }
     var url: String
     var name: String = ""
     var plugins: [Entry] = []
+    var cms: [CMSEntry] = []
     var fetchedAt: Date?
     var error: String?
     var id: String { url }
@@ -633,21 +641,24 @@ enum PluginInstaller {
     }
 
     /// Text pasted / scanned by the user: a manifest URL, a subscription URL, an M3U URL, a bundle JSON or an M3U list.
-    enum Pasted { case plugin(PendingInstall), subscription(String) }
+    /// `tvbox` carries the address or text for `TVBoxStore.importText`.
+    enum Pasted { case plugin(PendingInstall), subscription(String), tvbox(String) }
     static func interpret(_ text: String) async throws -> Pasted {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if M3UImport.isChannelList(t) { return .plugin(try prepareM3U(t, url: nil, name: nil, origin: "粘贴")) }
+        if TVBoxConfig.isConfig(t) { return .tvbox(t) }
         if t.hasPrefix("http://") || t.hasPrefix("https://") {
             let data = try await download(t, limit: 2 << 20)
             if let list = String(data: data, encoding: .utf8), M3UImport.isChannelList(list) {
                 return .plugin(try prepareM3U(list, url: t, name: nil, origin: t))
             }
             if let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                if o["plugins"] != nil { return .subscription(t) }
+                if o["plugins"] != nil || o["cms"] != nil { return .subscription(t) }
                 if o["manifest"] != nil { return .plugin(try prepare(bundle: data, origin: t)) }
                 if o["schema"] != nil { return .plugin(try await prepare(manifestData: data, manifestURL: t, origin: t)) }
             }
-            throw PluginError.install("这个链接不是插件 manifest / .idjplugin / 订阅列表 / M3U")
+            if let text = try? TVBoxDecoder.decode(data), TVBoxConfig.isConfig(text) { return .tvbox(t) }
+            throw PluginError.install("这个链接不是插件 manifest / .idjplugin / 订阅列表 / M3U / TVBox 配置")
         }
         guard let data = t.data(using: .utf8) else { throw PluginError.install("无法识别") }
         return .plugin(try prepare(bundle: data, origin: "粘贴"))
@@ -718,12 +729,16 @@ enum PluginInstaller {
 
     static func applySubscription(_ data: Data, to sub: inout PluginSubscription) throws {
         guard let o = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw PluginError.install("订阅不是 JSON 对象") }
-        // Reject foreign formats before mutating a saved subscription.
+        // Reject foreign formats before mutating a saved subscription. Previously a TVBox
+        // object silently succeeded with zero entries and erased the last good list.
         if o["sites"] != nil || o["spider"] != nil || o["lives"] != nil {
-            throw PluginError.install("不支持 TVBox 配置格式，请使用 idj1 插件订阅")
+            throw PluginError.install("这是 TVBox 配置，不是 idj1 订阅；请在「TVBox」页导入")
         }
-        guard o["plugins"] is [Any] else {
-            throw PluginError.install("不是 idj1 订阅（需要 plugins 数组）；阅读 RSS 规则不能直接导入")
+        guard o["plugins"] is [Any] || o["cms"] is [Any] else {
+            throw PluginError.install("不是 idj1 订阅（需要 plugins 或 cms 数组）；阅读 RSS 规则不能直接导入")
+        }
+        for key in ["plugins", "cms"] where o[key] != nil && !(o[key] is [Any]) {
+            throw PluginError.install("订阅字段 \(key) 必须是数组")
         }
         sub.name = o["name"] as? String ?? URL(string: sub.url)?.host ?? "订阅"
         let entries = (o["plugins"] as? [[String: Any]] ?? []).compactMap { e -> PluginSubscription.Entry? in
@@ -732,7 +747,12 @@ enum PluginInstaller {
             return .init(id: id, name: e["name"] as? String ?? id, manifest: abs, type: e["type"] as? String, adult: e["adult"] as? Bool,
                          version: e["version"] as? String, description: e["description"] as? String)
         }
+        let cms = (o["cms"] as? [[String: Any]] ?? []).compactMap { e -> PluginSubscription.CMSEntry? in
+            guard let api = e["api"] as? String, URL(string: api)?.host != nil else { return nil }
+            return .init(name: e["name"] as? String ?? (URL(string: api)?.host ?? api), api: api, adult: e["adult"] as? Bool)
+        }
         sub.plugins = entries
+        sub.cms = cms
         sub.fetchedAt = Date()
         sub.error = nil
     }

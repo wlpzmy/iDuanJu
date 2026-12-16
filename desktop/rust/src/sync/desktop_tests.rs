@@ -1,6 +1,6 @@
 //! 桌面适配层：首页设置、开关、删除记录、插件按字段合并。
 
-use super::test_support::{bundle_text, edit_portable, phone_archive, sub, sync_round, temp_store};
+use super::test_support::{bundle_text, cms, edit_portable, phone_archive, sub, sync_round, temp_store};
 use serde_json::json;
 
 #[test]
@@ -43,27 +43,31 @@ fn plugin_paths_stay_in_plugin_directory_for_install_restore_and_remove() {
 fn desktop_home_prefs_survive_stale_remote() {
     let mut t = temp_store("home");
     let s = &mut t.store.state.settings;
+    s.enable_tvbox = true;
     s.show_adult = true;
     s.home_source_order = vec!["a".into(), "b".into()];
     s.hidden_home_sources = vec!["x".into()];
     let remote = phone_archive(json!({
         "adultUnlocked": true,
-        "homePrefs": { "homeOrder": ["a", "b"], "homeHidden": ["x"], "showMusicTab": false }
+        "homePrefs": { "showTVBoxTab": true, "homeOrder": ["a", "b"], "homeHidden": ["x"], "showMusicTab": false }
     }));
     let first = sync_round(&mut t.store, Some(&remote), None);
 
-    // 本机改动：关掉成人开关、调换排序、取消全部隐藏
+    // 本机改动：关掉 TVBox 与成人开关、调换排序、取消全部隐藏
     let s = &mut t.store.state.settings;
+    s.enable_tvbox = false;
     s.show_adult = false;
     s.home_source_order = vec!["b".into(), "a".into()];
     s.hidden_home_sources.clear();
     let second = sync_round(&mut t.store, Some(&first.upload), Some(&first.base));
 
     let s = &t.store.state.settings;
-    assert!(!s.show_adult, "本机关掉的开关不能被云端旧值打开");
+    assert!(!s.enable_tvbox, "本机关掉的开关不能被云端旧值打开");
+    assert!(!s.show_adult, "本机关掉的成人开关不能被云端旧值打开");
     assert_eq!(s.home_source_order, vec!["b", "a"]);
     assert!(s.hidden_home_sources.is_empty(), "取消全部隐藏要保留");
     let hp = &second.upload["portable"]["homePrefs"];
+    assert_eq!(hp["showTVBoxTab"], json!(false));
     assert_eq!(second.upload["portable"]["adultUnlocked"], json!(false));
     assert_eq!(hp["homeOrder"], json!(["b", "a"]));
     assert_eq!(
@@ -79,14 +83,16 @@ fn remote_switch_off_reaches_desktop() {
     let mut t = temp_store("switch");
     let s = &mut t.store.state.settings;
     s.show_adult = true;
+    s.enable_maccms = true;
     s.hidden_home_sources = vec!["x".into()];
     s.home_aliases.insert("p1".into(), "别名".into());
-    let remote = phone_archive(json!({ "adultUnlocked": true }));
+    let remote = phone_archive(json!({ "adultUnlocked": true, "homePrefs": { "enableCMS": true } }));
     let first = sync_round(&mut t.store, Some(&remote), None);
 
     // 手机端：关掉开关、清空隐藏和别名（按约定导出空值）
     let phone = edit_portable(&first.upload, |p| {
         p.insert("adultUnlocked".into(), json!(false));
+        p["homePrefs"]["enableCMS"] = json!(false);
         p["homePrefs"]["homeHidden"] = json!([]);
         p["homePrefs"]["homeAliases"] = json!({});
     });
@@ -94,6 +100,7 @@ fn remote_switch_off_reaches_desktop() {
 
     let s = &t.store.state.settings;
     assert!(!s.show_adult, "手机关掉的成人开关要传到桌面");
+    assert!(!s.enable_maccms, "手机关掉的采集站开关要传到桌面");
     assert!(s.hidden_home_sources.is_empty(), "云端空数组按赋值处理");
     assert!(s.home_aliases.is_empty(), "云端空对象按赋值处理");
     assert_eq!(second.upload["portable"]["adultUnlocked"], json!(false));
@@ -103,34 +110,55 @@ fn remote_switch_off_reaches_desktop() {
 #[test]
 fn first_sync_without_base_takes_remote_switch_off() {
     let mut t = temp_store("nobase");
+    t.store.state.settings.enable_maccms = true;
     t.store.state.settings.show_adult = true;
-    let remote = phone_archive(json!({ "adultUnlocked": false }));
+    let remote = phone_archive(json!({ "adultUnlocked": false, "homePrefs": { "enableCMS": false } }));
     sync_round(&mut t.store, Some(&remote), None);
-    assert!(!t.store.state.settings.show_adult, "没有基线时云端有值就取云端");
+    assert!(
+        !t.store.state.settings.enable_maccms,
+        "没有基线时云端有值就取云端"
+    );
+    assert!(
+        !t.store.state.settings.show_adult,
+        "没有基线时云端 adultUnlocked 有值就取云端"
+    );
 }
 
 #[test]
 fn remote_tombstone_removes_unchanged_desktop_item() {
     let mut t = temp_store("tomb");
-    let a = sub("a", "A");
-    let b = sub("b", "B");
-    let b_url = b.url.clone();
-    let a_url = a.url.clone();
-    t.store.state.subscriptions = vec![a, b];
+    t.store.state.maccms_sites = vec![cms("a", "A"), cms("b", "B")];
+    let sub_a = sub("a", "A");
+    let sub_b = sub("b", "B");
+    let sub_a_url = sub_a.url.clone();
+    let sub_b_url = sub_b.url.clone();
+    t.store.state.subscriptions = vec![sub_a, sub_b];
     let first = sync_round(&mut t.store, Some(&phone_archive(json!({}))), None);
 
     let phone = edit_portable(&first.upload, |p| {
+        p["cmsSites"].as_array_mut().unwrap().retain(|s| s["key"] != "b");
         p["pluginSubscriptions"]
             .as_array_mut()
             .unwrap()
-            .retain(|s| s["url"] != b_url);
+            .retain(|s| s["url"] != sub_b_url);
         p.insert(
             "configTombstones".into(),
-            json!({ "pluginSubscriptions": { &b_url: 1_799_000_000_000_i64 } }),
+            json!({
+                "cmsSites": { "b": 1_799_000_000_000_i64 },
+                "pluginSubscriptions": { &sub_b_url: 1_799_000_000_000_i64 }
+            }),
         );
     });
     let second = sync_round(&mut t.store, Some(&phone), Some(&first.base));
 
+    let keys: Vec<&str> = t
+        .store
+        .state
+        .maccms_sites
+        .iter()
+        .map(|s| s.key.as_str())
+        .collect();
+    assert_eq!(keys, vec!["a"]);
     let urls: Vec<&str> = t
         .store
         .state
@@ -138,9 +166,13 @@ fn remote_tombstone_removes_unchanged_desktop_item() {
         .iter()
         .map(|s| s.url.as_str())
         .collect();
-    assert_eq!(urls, vec![a_url.as_str()]);
+    assert_eq!(urls, vec![sub_a_url.as_str()]);
     assert_eq!(
-        second.upload["portable"]["configTombstones"]["pluginSubscriptions"][&b_url],
+        second.upload["portable"]["configTombstones"]["cmsSites"]["b"],
+        json!(1_799_000_000_000_i64)
+    );
+    assert_eq!(
+        second.upload["portable"]["configTombstones"]["pluginSubscriptions"][&sub_b_url],
         json!(1_799_000_000_000_i64)
     );
 }
@@ -148,37 +180,52 @@ fn remote_tombstone_removes_unchanged_desktop_item() {
 #[test]
 fn desktop_delete_writes_tombstone_and_is_not_restored() {
     let mut t = temp_store("localdel");
-    let a = sub("a", "A");
-    let a_url = a.url.clone();
-    t.store.state.subscriptions = vec![a, sub("b", "B")];
+    t.store.state.maccms_sites = vec![cms("a", "A"), cms("b", "B")];
+    let sub_a = sub("a", "A");
+    let sub_a_url = sub_a.url.clone();
+    t.store.state.subscriptions = vec![sub_a, sub("b", "B")];
     let first = sync_round(&mut t.store, Some(&phone_archive(json!({}))), None);
 
-    t.store.state.subscriptions.retain(|s| s.url != a_url);
+    t.store.state.maccms_sites.retain(|s| s.key != "a");
+    t.store.state.subscriptions.retain(|s| s.url != sub_a_url);
     let second = sync_round(&mut t.store, Some(&first.upload), Some(&first.base));
 
     assert!(
-        t.store.state.subscriptions.iter().all(|s| s.url != a_url),
+        t.store.state.maccms_sites.iter().all(|s| s.key != "a"),
+        "云端旧条目不能把本机删除的站点带回来"
+    );
+    let sites = second.upload["portable"]["cmsSites"].as_array().unwrap();
+    assert!(sites.iter().all(|s| s["key"] != "a"));
+    assert!(second.upload["portable"]["configTombstones"]["cmsSites"]["a"].is_i64());
+    assert!(second.base.tombstones["cmsSites"].contains_key("a"));
+    assert!(
+        t.store.state.subscriptions.iter().all(|s| s.url != sub_a_url),
         "云端旧条目不能把本机删除的订阅带回来"
     );
     let subs = second.upload["portable"]["pluginSubscriptions"]
         .as_array()
         .unwrap();
-    assert!(subs.iter().all(|s| s["url"] != a_url));
-    assert!(second.upload["portable"]["configTombstones"]["pluginSubscriptions"][&a_url].is_i64());
-    assert!(second.base.tombstones["pluginSubscriptions"].contains_key(&a_url));
+    assert!(subs.iter().all(|s| s["url"] != sub_a_url));
+    assert!(second.upload["portable"]["configTombstones"]["pluginSubscriptions"][&sub_a_url].is_i64());
+    assert!(second.base.tombstones["pluginSubscriptions"].contains_key(&sub_a_url));
 }
 
 #[test]
-fn remote_subscription_update_applies_to_existing_sub() {
-    let mut t = temp_store("subupd");
-    t.store.state.subscriptions = vec![sub("a", "A")];
+fn remote_cms_update_applies_to_existing_site() {
+    let mut t = temp_store("cmsupd");
+    t.store.state.maccms_sites = vec![cms("a", "A")];
     let first = sync_round(&mut t.store, Some(&phone_archive(json!({}))), None);
     let phone = edit_portable(&first.upload, |p| {
-        p["pluginSubscriptions"][0]["name"] = json!("A2");
+        p["cmsSites"][0]["name"] = json!("A2");
+        p["cmsSites"][0]["enabled"] = json!(false);
     });
     sync_round(&mut t.store, Some(&phone), Some(&first.base));
-    let s = &t.store.state.subscriptions[0];
-    assert_eq!(s.name.as_str(), "A2", "云端改过的已有订阅要更新");
+    let site = &t.store.state.maccms_sites[0];
+    assert_eq!(
+        (site.name.as_str(), site.enabled),
+        ("A2", false),
+        "云端改过的已有站点要更新"
+    );
 }
 
 #[test]

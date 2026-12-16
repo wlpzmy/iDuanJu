@@ -52,13 +52,14 @@ final class PluginUITests: XCTestCase {
     }
 
     func testPluginManagerFromProfile() {
-        launch(["STV_ROUTE": "profile", "STV_PLUGIN_DEMO": "1"])
+        launch(["STV_ROUTE": "profile", "STV_PLUGIN_DEMO": "1", "STV_CMS_FIXTURE": "1"])
         let entry = app.staticTexts["插件"].firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 15))
         shot("01-profile-plugins-entry")
         entry.tap()
         XCTAssertTrue(el("plugins.root").waitForExistence(timeout: 10))
         XCTAssertTrue(el("plugins.row.com.example.demo.comics").waitForExistence(timeout: 5), "demo plugin listed")
+        XCTAssertTrue(text("示例采集站").exists, "fixture 采集站 listed")
         XCTAssertFalse(text("18comic").exists, "adult plugins stay hidden while the adult switch is off")
         XCTAssertFalse(text("Manga18fx").exists)
         shot("02-plugins-list")
@@ -137,5 +138,20 @@ final class PluginUITests: XCTestCase {
         XCTAssertTrue(el("plugins.message").waitForExistence(timeout: 10))
         XCTAssertTrue((el("plugins.message").label).contains("idjplugin") || (el("plugins.message").label).contains("manifest"), el("plugins.message").label)
         shot("08-paste-rejected")
+    }
+
+    func testCMSSourceOnHome() {
+        launch(["STV_CMS_FIXTURE": "1"])
+        let tab = el("home.channel.示例采集站")
+        if !tab.waitForExistence(timeout: 15) {
+            // Source strip may need scrolling.
+            el("home.channels").swipeLeft()
+        }
+        tap(tab, "fixture 采集站 appears as a 发现 source")
+        XCTAssertTrue(text("山海之间").waitForExistence(timeout: 15), "fixture items from ?ac=detail")
+        shot("09-cms-home")
+        tap(text("山海之间"))
+        XCTAssertTrue(text("第2集").waitForExistence(timeout: 15) || text("共2集").waitForExistence(timeout: 5))
+        shot("10-cms-detail")
     }
 }
