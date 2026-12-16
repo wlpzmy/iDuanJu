@@ -9,6 +9,7 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
+import app.iduanju.core.util.LenientJson
 
 /**
  * Contract §4 "JAR 桥接": authentication of the LAN bridge. Requests carry `X-Idj-Time` (unix seconds or milliseconds),

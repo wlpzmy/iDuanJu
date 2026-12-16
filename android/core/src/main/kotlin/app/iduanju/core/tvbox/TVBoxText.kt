@@ -10,6 +10,7 @@ import java.util.zip.GZIPInputStream
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import app.iduanju.core.util.LenientJson
 
 /** Address helpers shared by configs, sites and live lists. Strings stay raw: no re-encoding of what the config author wrote. */
 object TVBoxUrl {

@@ -7,6 +7,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import app.iduanju.core.util.LenientJson
 
 /** shared/tvbox/cases.json: the behaviour both platforms agree on. Every section of the file must be covered here. */
 class TVBoxCasesTest {

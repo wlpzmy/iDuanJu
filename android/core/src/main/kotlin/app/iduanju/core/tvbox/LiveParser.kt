@@ -4,6 +4,7 @@ import app.iduanju.core.hongguo.HGEpisode
 import app.iduanju.core.util.J
 import org.json.JSONArray
 import org.json.JSONObject
+import app.iduanju.core.util.LenientJson
 
 data class LiveChannel(
     val name: String, val urls: List<String>, val logo: String = "", val tvgId: String = "", val tvgName: String = "",

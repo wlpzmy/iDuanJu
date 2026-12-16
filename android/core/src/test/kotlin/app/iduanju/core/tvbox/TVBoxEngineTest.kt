@@ -36,6 +36,7 @@ import java.net.Socket
 import java.net.URL
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import app.iduanju.core.util.LenientJson
 
 /** The engine over a real HTTP stack (MockWebServer plays every site) with fake jar / sniffer runtimes. */
 class TVBoxEngineTest {

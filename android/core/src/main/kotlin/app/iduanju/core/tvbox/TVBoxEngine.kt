@@ -31,6 +31,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
+import app.iduanju.core.util.LenientJson
 
 /** One imported config as the engine sees it. */
 class RepoRuntime(

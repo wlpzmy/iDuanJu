@@ -9,6 +9,7 @@ import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
+import app.iduanju.core.util.LenientJson
 
 /** Reply of `proxyLocal`; [body] is streamed and closed by the local server. */
 class ProxyReply(val code: Int, val type: String, val body: InputStream, val headers: Map<String, String> = emptyMap(), val length: Long = -1) {

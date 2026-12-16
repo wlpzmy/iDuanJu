@@ -43,6 +43,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import app.iduanju.core.util.LenientJson
 
 /** What sources, networks and users really do to the engine: half answers, cancellations, hostile addresses, broken numbers. */
 class TVBoxRobustnessTest {

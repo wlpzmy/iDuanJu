@@ -14,6 +14,7 @@ import java.util.TimeZone
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import app.iduanju.core.util.LenientJson
 
 class TVBoxConfigTest {
     private val plain = """{"sites":[{"key":"a","name":"站点","type":1,"api":"http://1.2.3.4:8080/api"}]}"""

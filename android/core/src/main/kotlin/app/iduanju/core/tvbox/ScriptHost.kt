@@ -28,6 +28,7 @@ import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import app.iduanju.core.util.LenientJson
 
 /** Values scripts persist (`local.*`), one namespace per site. */
 interface ScriptStorage {

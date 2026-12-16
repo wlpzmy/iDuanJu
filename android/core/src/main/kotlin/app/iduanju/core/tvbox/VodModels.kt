@@ -9,6 +9,7 @@ import app.iduanju.core.util.J
 import app.iduanju.core.util.ProviderException
 import org.json.JSONArray
 import org.json.JSONObject
+import app.iduanju.core.util.LenientJson
 
 /** Namespaced ids: `tvb:<uid>:<vod_id>` (episodes `…#<line>#<index>`), `tvl:<uid>` (channels `tvl:<uid>#<index>`). */
 object TVBoxId {

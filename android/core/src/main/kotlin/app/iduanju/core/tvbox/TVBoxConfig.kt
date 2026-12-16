@@ -4,6 +4,7 @@ import app.iduanju.core.util.Bytes
 import app.iduanju.core.util.J
 import org.json.JSONArray
 import org.json.JSONObject
+import app.iduanju.core.util.LenientJson
 
 enum class SiteKind(val wire: String, val badge: String) {
     CmsXml("cms-xml", "CMS"), CmsJson("cms-json", "CMS"), Remote("remote", "T4"),
