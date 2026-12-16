@@ -5,7 +5,7 @@
     <uses-sdk tools:overrideLibrary="io.github.tdlibandroid.core" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- Android 17+ local network access for NAS / LAN media & WebDAV -->
+    <!-- Android 17+ local network access for NAS / LAN TVBox live sources, media & WebDAV -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
@@ -21,7 +21,7 @@
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:banner="@drawable/tv_banner"
-        android:label="i短剧"
+        android:label="i短剧完整版"
         android:largeHeap="true"
         android:supportsRtl="true"
         android:theme="@style/Theme.Idj"
@@ -47,7 +47,7 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
-            android:label="i短剧"
+            android:label="i短剧完整版"
             android:launchMode="singleTask"
             android:screenOrientation="landscape"
             android:theme="@style/Theme.Idj.Tv">

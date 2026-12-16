@@ -4,7 +4,7 @@ import android.net.Uri
 import app.iduanju.data.WatchProgress
 
 /**
- * Route strings. Series ids are URI-encoded because plugin ids may contain slashes, `?` or whole URLs,
+ * Route strings. Series ids are URI-encoded: TVBox ids (`tvb:<uid>:<vod_id>`) and plugin ids may contain slashes, `?` or whole URLs,
  * which would otherwise split the path. Navigation decodes the argument again.
  */
 object Routes {

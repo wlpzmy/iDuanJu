@@ -137,6 +137,16 @@ class SettingsStore(ctx: Context) {
         private set
     var showMusicTab by mutableStateOf(sp.getBoolean("stv.home.showMusic", true))
         private set
+    var showTVBoxTab by mutableStateOf(sp.getBoolean("stv.home.showTVBox", false))
+        private set
+    var enableCMS by mutableStateOf(sp.getBoolean("stv.sources.enableCMS", false))
+        private set
+    /** Default OFF: prevents untrusted TVBox spider JARs from executing native code or writing .so files unless opted in. */
+    var allowTVBoxJar by mutableStateOf(sp.getBoolean("stv.tvbox.allowJar", false))
+        private set
+    /** Default ON: blocks TVBox JAR archives that bundle native .so / ELF binaries. */
+    var blockTVBoxJarSo by mutableStateOf(sp.getBoolean("stv.tvbox.blockJarSo", true))
+        private set
     var autoRefreshSubscriptions by mutableStateOf(sp.getBoolean(KEY_AUTO_REFRESH_SUBS, true))
         private set
     var lastAutoRefreshSubsAt: Long
@@ -170,6 +180,10 @@ class SettingsStore(ctx: Context) {
     fun updateShowMangaTab(on: Boolean) { showMangaTab = on; sp.edit().putBoolean("stv.home.showManga", on).apply() }
     fun updateShowNovelTab(on: Boolean) { showNovelTab = on; sp.edit().putBoolean("stv.home.showNovel", on).apply() }
     fun updateShowMusicTab(on: Boolean) { showMusicTab = on; sp.edit().putBoolean("stv.home.showMusic", on).apply() }
+    fun updateShowTVBoxTab(on: Boolean) { showTVBoxTab = on; sp.edit().putBoolean("stv.home.showTVBox", on).apply() }
+    fun updateEnableCMS(on: Boolean) { enableCMS = on; sp.edit().putBoolean("stv.sources.enableCMS", on).apply() }
+    fun updateAllowTVBoxJar(on: Boolean) { allowTVBoxJar = on; sp.edit().putBoolean("stv.tvbox.allowJar", on).apply() }
+    fun updateBlockTVBoxJarSo(on: Boolean) { blockTVBoxJarSo = on; sp.edit().putBoolean("stv.tvbox.blockJarSo", on).apply() }
     fun updateAutoRefreshSubscriptions(on: Boolean) {
         autoRefreshSubscriptions = on
         sp.edit().putBoolean(KEY_AUTO_REFRESH_SUBS, on).apply()
@@ -285,6 +299,10 @@ class SettingsStore(ctx: Context) {
         showMangaTab = sp.getBoolean("stv.home.showManga", true)
         showNovelTab = sp.getBoolean("stv.home.showNovel", true)
         showMusicTab = sp.getBoolean("stv.home.showMusic", true)
+        showTVBoxTab = sp.getBoolean("stv.home.showTVBox", false)
+        enableCMS = sp.getBoolean("stv.sources.enableCMS", false)
+        allowTVBoxJar = sp.getBoolean("stv.tvbox.allowJar", false)
+        blockTVBoxJarSo = sp.getBoolean("stv.tvbox.blockJarSo", true)
         autoRefreshSubscriptions = sp.getBoolean(KEY_AUTO_REFRESH_SUBS, true)
         bottomTabOrderState.value = readStringList(KEY_BOTTOM_TAB_ORDER)
         bottomTabLabelsState.value = readRawStringMap(KEY_BOTTOM_TAB_LABELS)
@@ -553,8 +571,9 @@ class SettingsStore(ctx: Context) {
             if (t.startsWith("folder:")) return t
             if (t.startsWith("site:")) return t.removePrefix("site:")
             if (t.startsWith("builtin:")) return t.removePrefix("builtin:")
-            if (t.startsWith("plugin:")) return t
+            if (t.startsWith("plugin:") || t.startsWith("cms:")) return t
             if (t in setOf("hongguo", "channels", "manga", "novel", "music")) return t
+            if (t.startsWith("cms_")) return "cms:$t"
             return "plugin:$t"
         }
     }

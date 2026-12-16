@@ -9,36 +9,40 @@ class SwitchSourcePlannerTest {
 
     @Test
     fun mergeSwitchableSourcesKeepsMoreThanTwelveSources() {
-        val plugins = (1..20).map { "plugin:p$it" to "插件$it" }
+        val plugins = (1..10).map { "plugin:p$it" to "插件$it" }
+        val cms = (1..8).map { "cms:c$it" to "采集$it" }
+        val tvbox = (1..6).map { "tvb:t$it" to "TVBox$it" }
 
         val result = mergeSwitchableSources(
             currentSid = "plugin:p2:drama-42",
             pluginSources = plugins,
+            cmsSources = cms,
+            tvboxSources = tvbox,
         )
 
-        assertEquals(19, result.size)
+        assertEquals(23, result.size)
         assertFalse(result.any { it.first == "plugin:p2" })
-        assertEquals("plugin:p20", result.last().first)
+        assertEquals("tvb:t6", result.last().first)
     }
 
     @Test
-    fun mergeSwitchableSourcesDeduplicatesAndExcludesCurrentPlugin() {
-        val plugins = listOf(
-            "plugin:p1" to "插件1",
-            "plugin:p2" to "插件2",
-            "plugin:p2" to "重复插件2",
-            "plugin:p3" to "插件3",
-        )
+    fun mergeSwitchableSourcesDeduplicatesAndExcludesCurrentCmsOrTvbox() {
+        val plugins = listOf("plugin:p1" to "插件1")
+        val cms = listOf("cms:siteA" to "站点A", "cms:siteB" to "站点B")
+        val tvbox = listOf("cms:siteB" to "重复Key", "tvb:u1" to "站点U1", "tvb:u1" to "重复U1")
 
         val result = mergeSwitchableSources(
-            currentSid = "plugin:p1:10086",
+            currentSid = "cms:siteA:10086",
             pluginSources = plugins,
+            cmsSources = cms,
+            tvboxSources = tvbox,
         )
 
         assertEquals(
             listOf(
-                "plugin:p2" to "插件2",
-                "plugin:p3" to "插件3",
+                "plugin:p1" to "插件1",
+                "cms:siteB" to "站点B",
+                "tvb:u1" to "站点U1",
             ),
             result,
         )
@@ -47,6 +51,8 @@ class SwitchSourcePlannerTest {
     @Test
     fun sourceKeyOfSidExtractsExpectedPrefix() {
         assertEquals("plugin:hg_ai", sourceKeyOfSid("plugin:hg_ai:123"))
+        assertEquals("cms:my_site", sourceKeyOfSid("cms:my_site:456"))
+        assertEquals("tvb:uid9", sourceKeyOfSid("tvb:uid9:vod1"))
         assertEquals("huangguo", sourceKeyOfSid("hg:abc"))
         assertEquals("hongguo", sourceKeyOfSid("7661844828728085528"))
     }

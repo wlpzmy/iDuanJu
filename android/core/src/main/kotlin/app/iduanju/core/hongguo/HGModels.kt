@@ -22,21 +22,29 @@ data class HGEpisode(val ep: Int, val vid: String, val duration: Int = 0, val ti
 
 data class VideoCategory(val id: String, val name: String, val isRank: Boolean = false, val group: String? = null, val isHome: Boolean = false)
 
-/** Identifies a live channel across refreshes when episode numbers shift. */
-data class LiveChannelKey(val number: Int, val group: String, val name: String) {
+/**
+ * Identifies a live channel across refreshes when episode numbers shift. [url] (TVBox live lists: the channel's
+ * first address) only breaks ties between same-group, same-name channels.
+ */
+data class LiveChannelKey(val number: Int, val group: String, val name: String, val url: String = "") {
     fun find(channels: List<HGEpisode>): Int {
         val byNumber = channels.indexOfFirst { it.ep == number }
         val named = if (name.isEmpty()) emptyList() else channels.indices.filter { channels[it].title == name }
         if (named.isEmpty()) return byNumber
         val near = if (group.isEmpty()) named else named.filter { channels[it].page == group }.ifEmpty { named }
-        return byNumber.takeIf { it in near } ?: near.first()
+        return near.takeIf { it.size > 1 && url.isNotEmpty() }?.firstOrNull { firstMediaUrl(channels[it]) == url }
+            ?: byNumber.takeIf { it in near } ?: near.first()
     }
+
+    private fun firstMediaUrl(ep: HGEpisode): String = runCatching {
+        org.json.JSONObject(ep.media.orEmpty()).optJSONArray("urls")?.optString(0).orEmpty()
+    }.getOrDefault("")
 }
 
-/** One playback line (线路) of a multi-line title: same episodes, different upstream. */
+/** One playback line (线路) of a multi-line title: same episodes, different upstream (`vod_play_from`). */
 data class HGPlayLine(val id: String, val name: String, val episodes: List<HGEpisode>)
 
-/** External subtitle delivered together with a stream. */
+/** External subtitle delivered together with a stream (TVBox `subs`). */
 data class HGSubtitle(val name: String, val url: String, val language: String? = null, val format: String? = null)
 
 data class HGCelebrity(val id: String = "", val name: String = "", val avatar: String = "", val role: String = "", val intro: String = "", val pluginId: String? = null)
@@ -87,7 +95,7 @@ data class HGSeriesDetail(
     var ratingCount: String = "",
     var hotText: String = "",
     var source: String = "红果短剧",
-    /** All playback lines (multi-line sources); empty for single-line sources. [episodes] is always the default line. */
+    /** All playback lines (TVBox / multi-line sources); empty for single-line sources. [episodes] is always the default line. */
     var lines: List<HGPlayLine> = emptyList(),
     /** Live channel list: [episodes] are channels (`page` = group name) and there is no timeline to seek. */
     var isLive: Boolean = false,
@@ -153,9 +161,9 @@ data class HGStream(
     val backupURL: String? = null,
     val headers: Map<String, String> = emptyMap(),
     val subtitles: List<HGSubtitle> = emptyList(),
-    /** MIME hint from the source, used to pick the media source before opening the URL. */
+    /** MIME hint from the source (TVBox `format`), used to pick the media source before opening the URL. */
     val format: String? = null,
-    /** May lead into the local network. */
+    /** May lead into the local network; false for TVBox configs without that permission. */
     val lan: Boolean = true,
     /** Optional pre-resolved/rewritten HLS playlist text (e.g. plugins decrypting out-of-band AES-128 keys). */
     val hlsManifest: String? = null,
@@ -172,7 +180,7 @@ data class HGResolvedVideo(
     val err: String? = null,
     val streams: List<HGStream> = emptyList(),
     var note: String? = null,
-    /** External danmaku (XML / JSON) address, when the source provides one. */
+    /** TVBox 弹幕 (XML / JSON) address, when the source provides one. */
     val danmaku: String? = null,
 )
 

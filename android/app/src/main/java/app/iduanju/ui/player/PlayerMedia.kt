@@ -35,7 +35,10 @@ import app.iduanju.core.hls.RoUdPng
 import app.iduanju.core.hongguo.HGNet
 import app.iduanju.core.hongguo.HGStreamKind
 import app.iduanju.core.hongguo.HGSubtitle
+import app.iduanju.core.tvbox.TVBoxNet
+import app.iduanju.core.tvbox.TVBoxUrl
 import app.iduanju.core.util.NetGuard
+import app.iduanju.tvbox.LanNetworkBinding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import okhttp3.ConnectionPool
@@ -96,9 +99,15 @@ internal object PlayerHttp {
     private val guardedDirect by lazy { guarded(direct) }
     private val guardedSystem by lazy { guarded(system) }
     val client: OkHttpClient get() = if (HGNet.playerUsesSystemProxy) system else direct
-    /** [lan] = false: never into the local network. */
-    fun client(lan: Boolean, targetUrl: String? = null): OkHttpClient =
-        if (lan) client else if (HGNet.playerUsesSystemProxy) guardedSystem else guardedDirect
+    /** [lan] = false: never into the local network (TVBox configs without that permission). */
+    fun client(lan: Boolean, targetUrl: String? = null): OkHttpClient {
+        val baseClient = if (lan) client else if (HGNet.playerUsesSystemProxy) guardedSystem else guardedDirect
+        if (lan && !targetUrl.isNullOrBlank() && TVBoxNet.isPrivateAddress(targetUrl) && !TVBoxNet.isLoopback(TVBoxUrl.host(targetUrl))) {
+            val sf = runCatching { LanNetworkBinding.socketFactory(IdjApp.instance, preferPhysical = false) }.getOrNull()
+            if (sf != null) return direct.newBuilder().socketFactory(sf).build()
+        }
+        return baseClient
+    }
     /** Same pool with a short overall limit (sniffing). */
     fun quick(lan: Boolean, ms: Long, targetUrl: String? = null): OkHttpClient =
         client(lan, targetUrl).newBuilder().callTimeout(ms, TimeUnit.MILLISECONDS).build()

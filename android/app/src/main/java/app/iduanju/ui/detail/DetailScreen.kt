@@ -181,7 +181,7 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
         }
     }
 
-    val availableSwitchSources = remember(activeSid, ia.plugins.plugins.toList(), ia.settings.adultUnlocked) {
+    val availableSwitchSources = remember(activeSid, ia.plugins.plugins.toList(), ia.cms.sites.toList(), ia.cms.adultUnlocked, ia.settings.adultUnlocked, ia.tvbox.activeRepo) {
         collectSwitchableSources(ia, activeSid)
     }
     val canSwitchSource = availableSwitchSources.isNotEmpty() && d?.isLive != true
@@ -2256,6 +2256,8 @@ internal fun sourceKeyOfSid(sid: String): String = when {
         val pid = app.iduanju.core.plugin.PluginVideo.pluginId(sid)
         if (pid != null) "plugin:$pid" else sid
     }
+    sid.startsWith("cms:") -> "cms:" + sid.removePrefix("cms:").substringBefore(':')
+    sid.startsWith("tvb:") -> "tvb:" + sid.removePrefix("tvb:").substringBefore(':')
     sid.startsWith("hg:") -> "huangguo"
     sid.all { it.isDigit() } && sid.isNotEmpty() -> "hongguo"
     else -> sid
@@ -2264,20 +2266,24 @@ internal fun sourceKeyOfSid(sid: String): String = when {
 internal fun mergeSwitchableSources(
     currentSid: String,
     pluginSources: List<Pair<String, String>>,
+    cmsSources: List<Pair<String, String>>,
+    tvboxSources: List<Pair<String, String>>,
 ): List<Pair<String, String>> {
     val curKey = sourceKeyOfSid(currentSid)
     val seen = HashSet<String>()
-    val out = ArrayList<Pair<String, String>>(pluginSources.size)
-    for (entry in pluginSources) {
-        if (entry.first != curKey && seen.add(entry.first)) {
-            out += entry
+    val out = ArrayList<Pair<String, String>>(pluginSources.size + cmsSources.size + tvboxSources.size)
+    for (group in listOf(pluginSources, cmsSources, tvboxSources)) {
+        for (entry in group) {
+            if (entry.first != curKey && seen.add(entry.first)) {
+                out += entry
+            }
         }
     }
     return out
 }
 
 private fun collectSwitchableSources(ia: IdjApp, currentSid: String): List<Pair<String, String>> {
-    val adult = ia.settings.adultUnlocked
+    val adult = ia.cms.adultUnlocked || ia.settings.adultUnlocked
     val st = ia.settings
     val pluginSources = ia.plugins.visible(adult)
         .filter { app.iduanju.plugin.PluginStore.isVodType(it.type) }
@@ -2285,7 +2291,24 @@ private fun collectSwitchableSources(ia: IdjApp, currentSid: String): List<Pair<
             val k = "plugin:${p.id}"
             k to st.displayLabel(k, p.name)
         }
-    return mergeSwitchableSources(currentSid, pluginSources)
+    val cmsSources = if (st.enableCMS) {
+        ia.cms.visibleSites.map { s ->
+            val k = "cms:${s.key}"
+            k to st.displayLabel(k, s.name)
+        }
+    } else {
+        emptyList()
+    }
+    val tvboxSources = ia.tvbox.activeRepo?.let { repo ->
+        ia.tvbox.visibleSites(repo, adult)
+            .filter {
+                it.site.searchable &&
+                    it.site.kind != app.iduanju.core.tvbox.SiteKind.Unsupported &&
+                    (!it.site.kind.isCode || repo.trusted)
+            }
+            .map { ref -> "tvb:${ref.uid}" to ref.site.name }
+    }.orEmpty()
+    return mergeSwitchableSources(currentSid, pluginSources, cmsSources, tvboxSources)
 }
 
 @Composable
@@ -2326,6 +2349,22 @@ private fun SwitchSourceSheet(
                                 withTimeoutOrNull(12_000L) {
                                     when {
                                         srcKey.startsWith("plugin:") -> ia.plugins.video(srcKey.removePrefix("plugin:")).search(q, 1, null).items
+                                        srcKey.startsWith("cms:") -> ia.cms.site(srcKey.removePrefix("cms:"))?.let {
+                                            app.iduanju.core.cms.MacCMS.search(it, q, 1).items
+                                        }.orEmpty()
+                                        srcKey.startsWith("tvb:") -> {
+                                            val uid = srcKey.removePrefix("tvb:")
+                                            ia.tvbox.engine.search(uid, q, 1).items
+                                                .filter { !it.folder && it.action.isEmpty() }
+                                                .map { v ->
+                                                    HGSeries(
+                                                        seriesId = v.sid,
+                                                        title = v.title,
+                                                        cover = v.cover,
+                                                        subtitle = v.remark.ifEmpty { null },
+                                                    )
+                                                }
+                                        }
                                         else -> emptyList()
                                     }
                                 }.orEmpty()
