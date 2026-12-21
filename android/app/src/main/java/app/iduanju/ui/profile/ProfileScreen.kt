@@ -226,7 +226,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
             LinkRow(
                 if (backupBusy) "正在处理备份…" else "导出完整备份（.idjbackup）",
                 ProfileIcons.backup,
-                sub = "无损打包插件、进度、收藏与书源",
+                sub = "无损打包插件、采集站、TVBox、进度、收藏与书源",
             ) {
                 if (!backupBusy) {
                     val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
@@ -247,7 +247,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
     val manageGroupBlock: @Composable () -> Unit = {
         GroupItem {
             val adult = ia.settings.adultVisible
-            val n = ia.plugins.plugins.count { !it.adult || adult }
+            val n = ia.plugins.plugins.count { !it.adult || adult } + if (ia.settings.enableCMS) ia.cms.sites.count { !it.adult || adult } else 0
             LinkRow("片源管理", ProfileIcons.sources, trailing = if (n > 0) "$n 个片源" else "插件驱动") { go("sources") }
             RowDivider()
             LinkRow("插件", ProfileIcons.plugin, trailing = n.takeIf { it > 0 }?.let { "$it 个" }) { go("plugins") }

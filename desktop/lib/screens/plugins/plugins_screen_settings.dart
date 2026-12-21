@@ -123,6 +123,18 @@ extension _PluginsScreenSettingsExt on _PluginsScreenState {
                 onChanged: (v) => ctrl.updateSettings(ctrl.settings.copyWith(enableTelegram: v)),
               ),
               _SettingSwitchRow(
+                title: '启用 TVBox / 直播标签',
+                subtitle: '默认关闭，开启后在左侧导航栏显示 TVBox 直播与采集站入口',
+                value: ctrl.settings.enableTvbox,
+                onChanged: (v) => ctrl.updateSettings(ctrl.settings.copyWith(enableTvbox: v)),
+              ),
+              _SettingSwitchRow(
+                title: '启用 MacCMS 采集站',
+                subtitle: '支持用户手动添加公开 HTTPS 采集接口并参与全局聚合搜索',
+                value: ctrl.settings.enableMaccms,
+                onChanged: (v) => ctrl.updateSettings(ctrl.settings.copyWith(enableMaccms: v)),
+              ),
+              _SettingSwitchRow(
                 title: '允许不安全的订阅/插件地址',
                 subtitle: '自建反代专用：允许 http、任意端口、地址内凭证、IP 与内网地址导入插件或订阅（默认关闭）',
                 value: ctrl.settings.allowInsecurePluginUrls,
@@ -1401,6 +1413,7 @@ class _BottomTabPrefsDialogState extends State<_BottomTabPrefsDialog> {
   YMTabGlyph _glyphFor(NavTab tab) => switch (tab) {
     NavTab.home => YMTabGlyph.home,
     NavTab.discover => YMTabGlyph.discover,
+    NavTab.tvbox => YMTabGlyph.tvbox,
     NavTab.comic => YMTabGlyph.comic,
     NavTab.novel => YMTabGlyph.novel,
     NavTab.music => YMTabGlyph.music,
@@ -1414,6 +1427,7 @@ class _BottomTabPrefsDialogState extends State<_BottomTabPrefsDialog> {
   String? _visibilityHint(NavTab tab) => switch (tab) {
     NavTab.comic => widget.ctrl.comicPlugins.isEmpty ? '安装漫画插件后显示' : null,
     NavTab.novel => widget.ctrl.novelPlugins.isEmpty ? '安装小说插件后显示' : null,
+    NavTab.tvbox => !widget.ctrl.settings.enableTvbox ? '未开启 TVBox 标签' : null,
     NavTab.telegram => !widget.ctrl.settings.enableTelegram ? '未开启频道标签' : null,
     _ => null,
   };

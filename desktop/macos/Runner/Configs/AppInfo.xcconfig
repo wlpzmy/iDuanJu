@@ -8,7 +8,7 @@
 PRODUCT_NAME = iduanju_desktop
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = app.iduanju.iduanjuDesktop
+PRODUCT_BUNDLE_IDENTIFIER = app.iduanju.iduanjuDesktop.full
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2026 app.iduanju. All rights reserved.

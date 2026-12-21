@@ -4,6 +4,8 @@ options:
   deploymentTarget:
     iOS: "16.0"
   createIntermediateGroups: true
+  # Optional CPython runtime for Python spiders (IDJ_PYTHON=0 = without); never fails the generation.
+  preGenCommand: bash scripts/fetch-ios-python.sh
 settings:
   SWIFT_VERSION: "5.0"
   TARGETED_DEVICE_FAMILY: "1,2"
@@ -13,6 +15,8 @@ packages:
     exactVersion: 1.5.2-tdlib-1.8.69-6126ecae
   QuickJS:
     path: Packages/QuickJS
+  PythonHost:
+    path: Packages/PythonHost
   MPVKit:
     url: https://github.com/mpvkit/MPVKit
     from: 1.0.0
@@ -22,17 +26,23 @@ targets:
     platform: iOS
     sources:
       - STV
+      # Script libraries of the TVBox engine (bundle folder "tvbox").
+      - path: shared/tvbox
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: TDLibKit
       - package: QuickJS
         product: CQuickJS
+      - package: PythonHost
+        product: CPythonHost
       - package: MPVKit
         product: MPVKit
     settings:
-      PRODUCT_BUNDLE_IDENTIFIER: com.local.STV
+      PRODUCT_BUNDLE_IDENTIFIER: com.local.STV.full
       GENERATE_INFOPLIST_FILE: YES
       MARKETING_VERSION: "1.0.37"
-      CURRENT_PROJECT_VERSION: "38"
+      CURRENT_PROJECT_VERSION: "39"
       SWIFT_EMIT_LOC_STRINGS: YES
       ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
@@ -48,17 +58,20 @@ targets:
             mkdir -p "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/ui_novel_preview"
             cp -R "$SRCROOT/STVTests/Fixtures/ui_novel_preview/" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/ui_novel_preview/"
           fi
+      - name: Python runtime
+        basedOnDependencyAnalysis: false
+        script: bash "$SRCROOT/scripts/embed-ios-python.sh"
     info:
       path: STV/Info.plist
       properties:
-        CFBundleDisplayName: i短剧
+        CFBundleDisplayName: i短剧完整版
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         NSFaceIDUsageDescription: 用于解锁「片源管理」里隐藏的长视频片源
         NSPhotoLibraryAddUsageDescription: 用于把你下载的图片和视频保存到相册
-        NSLocalNetworkUsageDescription: 用于连接局域网内的媒体服务与片源
+        NSLocalNetworkUsageDescription: 用于连接同一局域网里你配对的安卓设备（TVBox JAR 桥接）和局域网里的片源
         LSApplicationQueriesSchemes: [tg]
         NSAppTransportSecurity:
           # 「阅读」书源: many novel sites are http-only. (NSAllowsLocalNetworking must not be set alongside:
@@ -88,6 +101,9 @@ targets:
           - "**/*.swift"
       # Preserve fixture subdirectories (000.bin/routes.json recur per source); never flatten or omit them.
       - path: STVTests/Fixtures
+        type: folder
+      # Cases both platforms agree on (cases.json).
+      - path: shared/tvbox
         type: folder
     dependencies:
       - target: STV

@@ -2,7 +2,7 @@
 
 use super::base::{load_base, sync_target};
 use super::flow::{run_webdav_sync, SyncError, MAX_SYNC_ATTEMPTS};
-use super::test_support::{sub, temp_store, SERIAL};
+use super::test_support::{cms, temp_store, SERIAL};
 use super::v2_flow_tests::{config, manifest_of, server, store_of};
 use super::v2_manifest::Manifest;
 use std::collections::BTreeSet;
@@ -22,13 +22,13 @@ async fn two_generation_cleanup_keeps_referenced_blobs() {
     let (dav, url) = server().await;
     let cfg = config(&url);
     let store = store_of(&t);
-    store.write().state.subscriptions = vec![sub("a", "A")];
+    store.write().state.maccms_sites = vec![cms("a", "A")];
     run_webdav_sync(&store, &cfg).await.expect("第一轮");
     let first = manifest_of(&dav);
-    store.write().state.subscriptions = vec![sub("b", "B")];
+    store.write().state.maccms_sites = vec![cms("b", "B")];
     run_webdav_sync(&store, &cfg).await.expect("第二轮");
     let second = manifest_of(&dav);
-    store.write().state.subscriptions = vec![sub("c", "C")];
+    store.write().state.maccms_sites = vec![cms("c", "C")];
     run_webdav_sync(&store, &cfg).await.expect("第三轮");
     let third = manifest_of(&dav);
 
@@ -64,10 +64,10 @@ async fn unchanged_round_does_not_advance_generations_or_delete() {
     let (dav, url) = server().await;
     let cfg = config(&url);
     let store = store_of(&t);
-    store.write().state.subscriptions = vec![sub("a", "A")];
+    store.write().state.maccms_sites = vec![cms("a", "A")];
     run_webdav_sync(&store, &cfg).await.expect("第一轮");
     let first = manifest_of(&dav);
-    store.write().state.subscriptions = vec![sub("b", "B")];
+    store.write().state.maccms_sites = vec![cms("b", "B")];
     run_webdav_sync(&store, &cfg).await.expect("第二轮");
     let second = manifest_of(&dav);
     // 第二轮提交后 previous 仍是「空」，第一代独占的 blob 还在云端
@@ -107,7 +107,7 @@ async fn assert_next_change_reclaims(
     second: &Manifest,
     exclusive: &[String],
 ) {
-    store.write().state.subscriptions = vec![sub("c", "C")];
+    store.write().state.maccms_sites = vec![cms("c", "C")];
     run_webdav_sync(store, cfg).await.expect("变化轮");
     let third = manifest_of(dav);
     let dav_guard = dav.lock();
@@ -129,7 +129,7 @@ async fn corrupt_cache_entry_is_refetched() {
     let (dav, url) = server().await;
     let cfg = config(&url);
     let store = store_of(&t);
-    store.write().state.subscriptions = vec![sub("a", "A")];
+    store.write().state.maccms_sites = vec![cms("a", "A")];
     run_webdav_sync(&store, &cfg).await.expect("第一轮");
     let sha = manifest_of(&dav)
         .sha_of("portable")
@@ -167,13 +167,13 @@ async fn manifest_conflict_retries_whole_round() {
     let (dav, url) = server().await;
     let cfg = config(&url);
     let store = store_of(&t);
-    store.write().state.subscriptions = vec![sub("a", "A")];
+    store.write().state.maccms_sites = vec![cms("a", "A")];
     run_webdav_sync(&store, &cfg).await.expect("第一轮");
     dav.lock().puts.clear();
     dav.lock().put_headers.clear();
     dav.lock().foreign_writes = 1;
     dav.lock().foreign_path = Some(MANIFEST_KEY.to_string());
-    store.write().state.subscriptions = vec![sub("b", "B")];
+    store.write().state.maccms_sites = vec![cms("b", "B")];
 
     run_webdav_sync(&store, &cfg).await.expect("412 之后整轮重来");
 
@@ -196,13 +196,13 @@ async fn gives_up_after_max_attempts() {
     let (dav, url) = server().await;
     let cfg = config(&url);
     let store = store_of(&t);
-    store.write().state.subscriptions = vec![sub("a", "A")];
+    store.write().state.maccms_sites = vec![cms("a", "A")];
     run_webdav_sync(&store, &cfg).await.expect("第一轮");
     let before = manifest_of(&dav);
     dav.lock().puts.clear();
     dav.lock().foreign_writes = usize::MAX;
     dav.lock().foreign_path = Some(MANIFEST_KEY.to_string());
-    store.write().state.subscriptions = vec![sub("z", "Z")];
+    store.write().state.maccms_sites = vec![cms("z", "Z")];
 
     let error = run_webdav_sync(&store, &cfg).await.expect_err("一直冲突必须放弃");
 

@@ -178,7 +178,7 @@ fun SearchScreen(
     var verify by vm.verify
     var searchGen by vm.gen
 
-    // Reactive multi-source list: enabled video/shortdrama/searchable-live plugins (zero built-in third-party sources)
+    // Reactive multi-source list: enabled video/shortdrama/searchable-live plugins + enabled CMS sites (zero built-in third-party sources)
     val sources by remember { derivedStateOf {
         val adult = ia.settings.adultVisible
         val st = ia.settings
@@ -186,10 +186,12 @@ fun SearchScreen(
             app.iduanju.plugin.PluginStore.isVodType(it.type) ||
                 (it.type == "live" && ia.plugins.hasCapability(it.id, "search"))
         }
-            .map { "plugin:" + it.id to st.displayLabel("plugin:" + it.id, it.name) }
+            .map { "plugin:" + it.id to st.displayLabel("plugin:" + it.id, it.name) } +
+            if (st.enableCMS) ia.cms.sites.filter { it.enabled && (!it.adult || adult) }
+                .map { "cms:" + it.key to st.displayLabel("cms:" + it.key, it.name) } else emptyList()
     } }
 
-    var source by vm.source // "__all__" | "folder:<id>" | "plugin:<id>"
+    var source by vm.source // "__all__" | "folder:<id>" | "plugin:<id>" | "cms:<key>"
     var groupSameTitle by vm.groupSameTitle
     var showSourcePicker by remember { mutableStateOf(false) }
     var pickedGroup by remember { mutableStateOf<SearchResultGrouper.Group?>(null) }
@@ -319,6 +321,9 @@ fun SearchScreen(
                     suspend fun searchSingle(targetId: String): app.iduanju.core.hongguo.HGPage = when {
                         targetId == "hongguo" -> ia.hongguo.search(q, cursor = if (reset) null else cursor)
                         targetId == "huangguo" -> app.iduanju.core.hongguo.HGPage(ia.huangguo.search(q), false)
+                        targetId.startsWith("cms:") -> ia.cms.site(targetId.removePrefix("cms:"))?.let {
+                            app.iduanju.core.cms.MacCMS.search(it, q, reqPage)
+                        } ?: app.iduanju.core.hongguo.HGPage(emptyList(), false)
                         else -> try {
                             ia.plugins.video(targetId.removePrefix("plugin:")).search(q, reqPage, if (reset && src != "__all__" && !src.startsWith("folder:")) null else cursor)
                         } catch (e: app.iduanju.core.plugin.PluginException) {

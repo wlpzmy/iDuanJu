@@ -230,7 +230,7 @@ private fun PluginsSummaryTab(actions: MineActions) {
             title = "显示成人片源（18+）",
             onClick = {
                 if (adult) {
-                    app.settings.adultUnlocked = false
+                    app.settings.adultUnlocked = false; app.cms.adultUnlocked = false
                     toast.show("已隐藏成人片源")
                 } else {
                     host.confirm(
@@ -238,7 +238,7 @@ private fun PluginsSummaryTab(actions: MineActions) {
                         message = "请确认你已年满 18 周岁。开启后将显示已安装与订阅中的 18+ 片源，随时可在此关闭。",
                         confirmLabel = "确认已满 18 岁",
                     ) {
-                        app.settings.adultUnlocked = true
+                        app.settings.adultUnlocked = true; app.cms.adultUnlocked = true
                         toast.show("已开启成人片源")
                     }
                 }

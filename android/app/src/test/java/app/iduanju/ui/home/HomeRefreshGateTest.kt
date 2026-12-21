@@ -9,8 +9,9 @@ import org.junit.Test
 class HomeRefreshGateTest {
     private fun fingerprint(
         plugins: List<String> = listOf("plugin-a@1.0#true"),
-        homePrefs: List<String> = listOf("order=hongguo,plugin-a", "hidden=", "folders=", "aliases=", "pinned=", "tabs=true,true,true,true"),
-    ) = HomeFingerprint(plugins, homePrefs)
+        cmsSites: List<String> = listOf("site-1@采集站A#true"),
+        homePrefs: List<String> = listOf("order=hongguo,plugin-a", "hidden=", "folders=", "aliases=", "pinned=", "tabs=true,true,true,true,false,false"),
+    ) = HomeFingerprint(plugins, cmsSites, homePrefs)
 
     @Test
     fun noRealChangeKeepsHomeCache() {
@@ -48,7 +49,7 @@ class HomeRefreshGateTest {
         gate.begin(fingerprint())
         var resets = 0
         val rebuilt = gate.applyRestore(
-            fingerprint(homePrefs = listOf("order=plugin-a,hongguo", "hidden=", "folders=", "aliases=", "pinned=", "tabs=true,true,true,true")),
+            fingerprint(homePrefs = listOf("order=plugin-a,hongguo", "hidden=", "folders=", "aliases=", "pinned=", "tabs=true,true,true,true,false,false")),
         ) { resets++ }
         assertTrue("首页排序变了，首页必须重建", rebuilt)
         assertEquals(1, resets)
@@ -61,6 +62,16 @@ class HomeRefreshGateTest {
         var resets = 0
         val rebuilt = gate.applyRestore(fingerprint(plugins = emptyList())) { resets++ }
         assertTrue("插件被同步删除，首页页面列表会变，必须重建", rebuilt)
+        assertEquals(1, resets)
+    }
+
+    @Test
+    fun cmsSiteRemovalRebuildsHome() {
+        val gate = HomeRefreshGate()
+        gate.begin(fingerprint())
+        var resets = 0
+        val rebuilt = gate.applyRestore(fingerprint(cmsSites = emptyList())) { resets++ }
+        assertTrue("采集站被同步删除，首页页面列表会变，必须重建", rebuilt)
         assertEquals(1, resets)
     }
 
