@@ -440,7 +440,10 @@ final class LibraryStore: ObservableObject {
     nonisolated static func portableSid(for series: HGSeries) -> String {
         let src = series.source
         if src == .hongguo { return series.seriesId }
+        if let k = src.cmsKey { return "cms:\(k):\(series.seriesId)" }
         if let p = src.pluginID { return "plugin:\(p):\(encodeBase64URL(series.seriesId))" }
+        if let u = src.tvboxUID { return "tvb:\(u):\(series.seriesId)" }
+        if let u = src.tvboxLiveUID { return "tvl:\(u)" }
         if src == .huangguo { return "huangguo:\(series.seriesId.replacingOccurrences(of: "/", with: "~"))" }
         if src == .telegram {
             let slashParts = series.seriesId.split(separator: "/").map(String.init)
@@ -472,7 +475,7 @@ final class LibraryStore: ObservableObject {
             if let i = rest.firstIndex(of: ":") {
                 let k = String(rest[..<i])
                 let id = String(rest[rest.index(after: i)...]).components(separatedBy: "#").first ?? ""
-                if let legacy = DramaSource(rawValue: "cms.\(k)") { return (legacy, id) }
+                return (.cms(k), id)
             }
         } else if sid.hasPrefix("plugin:") {
             let parts = sid.split(separator: ":", maxSplits: 2).map(String.init)
@@ -482,14 +485,11 @@ final class LibraryStore: ObservableObject {
         } else if sid.hasPrefix("tvb:") {
             let rest = String(sid.dropFirst(4))
             if let i = rest.firstIndex(of: ":") {
-                let uid = String(rest[..<i])
-                if let legacy = DramaSource(rawValue: "tvb.\(uid)") {
-                    return (legacy, String(rest[rest.index(after: i)...]))
-                }
+                return (.tvbox(String(rest[..<i])), String(rest[rest.index(after: i)...]))
             }
         } else if sid.hasPrefix("tvl:") {
             let uid = String(sid.dropFirst(4))
-            if let legacy = DramaSource(rawValue: "tvl.\(uid)") { return (legacy, uid) }
+            return (.tvboxLive(uid), uid)
         } else if sid.hasPrefix("huangguo:") {
             return (.huangguo, String(sid.dropFirst(9)).replacingOccurrences(of: "~", with: "/"))
         } else if sid.hasPrefix("hg:") {

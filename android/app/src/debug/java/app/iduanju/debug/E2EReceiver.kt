@@ -26,6 +26,12 @@ class E2EReceiver : BroadcastReceiver() {
         intent.getStringExtra("proxy")?.let { app.settings.playerUsesSystemProxy = it == "1" }
         if (intent.getStringExtra("clear") == "1") app.settings.setPlayerDeviceOverride(null, null)
         val sidArg = intent.getStringExtra("sid")
+        intent.getStringExtra("cmsApi")?.let { api ->
+            // add a 苹果 CMS site at runtime (URL is never in source); logs IDJ-E2E CMS …
+            Thread { try { val s = app.cms.add(intent.getStringExtra("cmsName") ?: "", api, false); Log.i("IDJ-E2E", "CMS added ${s.name} cats=${s.categories.size}") }
+                     catch (e: Throwable) { Log.i("IDJ-E2E", "CMS add FAIL ${e.message}") } }.start()
+            return
+        }
         intent.getStringExtra("jsEval")?.let { src -> Thread { File(src).readLines().filter { it.isNotBlank() }.forEach { PluginSelfTest.eval(it) } }.start(); return }
         if (intent.getStringExtra("pluginSelfTest") == "1") { Thread { PluginSelfTest.run() }.start(); return }
         intent.getStringExtra("plugin")?.let { path -> Thread { PluginSelfTest.live(path, intent.getStringExtra("q")) }.start(); return }

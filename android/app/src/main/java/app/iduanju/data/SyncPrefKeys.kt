@@ -23,7 +23,6 @@ internal object SyncPrefKeys {
             "stv.onboarding.done", "update.lastCheck", "update.ignoredTag", "stv.danmaku.did", "stv.danmaku.iid",
             "hg.purePlayerDevice", "dev.playerSystemProxy", "playbackCacheMB", "stv.buffer.longVideoMB", MusicStore.CLOUD_PLAYLISTS_KEY,
             SettingsStore.KEY_LAST_AUTO_REFRESH_SUBS_AT,
-            "stv.cms.sites", "stv.home.showTVBox", "stv.sources.enableCMS", "stv.tvbox.allowJar", "stv.tvbox.blockJarSo",
         ),
         PREFS_NOVEL to setOf("rankSource"),
     )
@@ -47,12 +46,12 @@ internal object SyncPrefKeys {
     /** 插件索引例外：超过便携大小上限的插件只在原生索引里，这部分仍走原生段，见 [ConfigDocWriter]。 */
     private val portableOwnedKeys = mapOf(
         PREFS_IDJ to setOf(
-            PluginStore.KEY, PluginStore.SUBS, TGStore.KEY, TGStore.RULES,
+            PluginStore.KEY, PluginStore.SUBS, CMSStore.KEY, TGStore.KEY, TGStore.RULES,
             "gate.adult", "stv.sources.adultChannels", "stv.sources.adultManga", "stv.sources.huangguo",
             "stv.hls.adstrip", "adStrip",
-            "stv.home.showChannels", "stv.home.showManga", "stv.home.showNovel", "stv.home.showMusic",
+            "stv.home.showChannels", "stv.home.showManga", "stv.home.showNovel", "stv.home.showMusic", "stv.home.showTVBox",
             "stv.home.showRss", "stv.home.showTools",
-            "stv.home.sourceOrder", "stv.home.hiddenSources", "stv.home.folders",
+            "stv.sources.enableCMS", "stv.home.sourceOrder", "stv.home.hiddenSources", "stv.home.folders",
             "stv.home.sourceAliases", "stv.search.pinnedSources",
             SettingsStore.KEY_BOTTOM_TAB_ORDER, SettingsStore.KEY_BOTTOM_TAB_LABELS,
         ),

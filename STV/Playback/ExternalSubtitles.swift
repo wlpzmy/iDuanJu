@@ -66,7 +66,7 @@ import Foundation
             } catch {
                 guard let self, !Task.isCancelled, self.selected == id else { return }
                 self.selected = nil
-                onError("字幕加载失败")
+                onError((error as? TVBoxError)?.message ?? "字幕加载失败")
             }
         }
     }

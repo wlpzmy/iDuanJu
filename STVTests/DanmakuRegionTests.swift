@@ -443,11 +443,15 @@ final class DanmakuRegionTests: XCTestCase {
         let mfStore = MusicFreePluginStore.shared
         let origOrder = gate.homeOrder
         let origHidden = gate.homeHidden
+        let origTVBox = gate.showTVBoxTab
+        let origCMS = gate.enableCMS
         let testMFId = "ut-mf-sync-test"
         defer {
             if origOrder.isEmpty { gate.resetHomeOrder() } else { gate.setHomeOrder(origOrder) }
             gate.setHomeHidden("plugin:ut.hidden", hidden: false)
             for h in origHidden { gate.setHomeHidden(h, hidden: true) }
+            gate.setShowTVBoxTab(origTVBox)
+            gate.setEnableCMS(origCMS)
             mfStore.remove(testMFId)
             if let subId = mfStore.subscriptions.first(where: { $0.url == "https://example.invalid/mf.json" })?.id {
                 mfStore.removeSubscription(subId)
@@ -456,6 +460,8 @@ final class DanmakuRegionTests: XCTestCase {
 
         gate.setHomeOrder(["plugin:ut.first", "plugin:ut.second"])
         gate.setHomeHidden("plugin:ut.hidden", hidden: true)
+        gate.setShowTVBoxTab(true)
+        gate.setEnableCMS(true)
         let cfg = MusicFreePluginConfig(
             id: testMFId, name: "同步测试音源", version: "1.0.0", author: "UT",
             srcUrl: nil, sourceURL: "https://example.invalid/mf.js",
@@ -469,17 +475,23 @@ final class DanmakuRegionTests: XCTestCase {
 
         let data = try await AppBackup.createBackupData()
         let decoded = try AppBackup.decodeArchive(data)
+        XCTAssertEqual(decoded.portable?.homePrefs?.showTVBoxTab, true)
+        XCTAssertEqual(decoded.portable?.homePrefs?.enableCMS, true)
         XCTAssertTrue(decoded.portable?.homePrefs?.homeOrder?.contains("plugin:ut.first") == true)
         XCTAssertTrue(decoded.portable?.music?.musicFreePlugins?.contains(where: { $0.id == testMFId }) == true)
         XCTAssertTrue(decoded.portable?.music?.musicFreeSubscriptions?.contains(where: { $0.url == "https://example.invalid/mf.json" }) == true)
 
         // Wipe local MusicFree & HomePrefs and verify restore brings everything back
         mfStore.remove(testMFId)
+        gate.setShowTVBoxTab(false)
+        gate.setEnableCMS(false)
         gate.resetHomeOrder()
 
         _ = try await AppBackup.restore(from: data)
         XCTAssertTrue(mfStore.plugins.contains(where: { $0.id == testMFId }))
         XCTAssertTrue(mfStore.subscriptions.contains(where: { $0.url == "https://example.invalid/mf.json" }))
+        XCTAssertTrue(gate.showTVBoxTab)
+        XCTAssertTrue(gate.enableCMS)
         XCTAssertTrue(gate.homeOrder.contains("plugin:ut.first"))
     }
 }

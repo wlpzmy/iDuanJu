@@ -9,11 +9,11 @@ import app.iduanju.plugin.PluginStore
 /** 首页数据模型（原 HomeScreen.kt 中的页面列表、顶栏条目与插件子榜），手机端与电视端共用。 */
 
 internal enum class HomePageKind(val label: String) {
-    BUILTIN("内置"), PLUGIN("插件"), FEATURE("功能");
-    val isImported: Boolean get() = this == PLUGIN
+    BUILTIN("内置"), CMS("采集站"), PLUGIN("插件"), FEATURE("功能");
+    val isImported: Boolean get() = this == CMS || this == PLUGIN
 }
 
-/** One home page: a built-in source or a plugin. [key] is stable across label / order changes. */
+/** One home page: a built-in source, a 采集站 or a plugin. [key] is stable across label / order changes. */
 internal data class HomePageRef(
     val key: String,
     val rawLabel: String,
@@ -88,6 +88,10 @@ internal fun allManageableHomePages(): List<HomePageRef> {
     val dynamicSources = buildList {
         app.plugins.visible(adult).filter { PluginStore.isPlayableVideoType(it.type) }
             .forEach { add(HomePageRef("plugin:" + it.id, it.name, it, HomePageKind.PLUGIN)) }
+        if (app.settings.enableCMS) {
+            app.cms.sites.filter { it.enabled && (!it.adult || adult) }.filterNot { it.origin.equals("TVBox", ignoreCase = true) || it.origin.startsWith("TVBox") }
+                .forEach { add(HomePageRef("cms:" + it.key, it.name, it, HomePageKind.CMS)) }
+        }
     }
     val raw = buildList {
         if (dynamicSources.isEmpty()) add(HomePageRef("empty-plugins", "发现", "empty-plugins", HomePageKind.FEATURE))

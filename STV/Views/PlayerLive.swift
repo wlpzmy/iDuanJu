@@ -8,56 +8,32 @@ struct LiveProgram: Identifiable, Equatable {
     var id: String { "\(Int(start.timeIntervalSince1970))|\(title)" }
 }
 
-/// Stable channel lookup key for live M3U channel lists across reloads/reorders.
-struct ChannelKey: Hashable, Sendable {
-    var group: String
-    var name: String
-    var url: String
-
-    init(group: String, name: String, url: String) {
-        self.group = group
-        self.name = name
-        self.url = url
+extension LiveProgram {
+    init(_ p: Programme) {
+        self.init(start: Date(timeIntervalSince1970: Double(p.start) / 1000), end: Date(timeIntervalSince1970: Double(p.end) / 1000), title: p.title)
     }
-
-    init(_ e: HGEpisode) {
-        self.group = e.page ?? ""
-        self.name = e.title
-        self.url = e.vid
-    }
-
-    func index(in channels: [HGEpisode], near: Int? = nil) -> Int? {
-        let matches = channels.indices.filter { i in
-            let c = channels[i]
-            if !url.isEmpty, c.vid == url { return true }
-            return c.title == name && (group.isEmpty || (c.page ?? "") == group)
-        }
-        guard !matches.isEmpty else {
-            return channels.firstIndex { $0.title == name }
-        }
-        guard let near else { return matches.first }
-        return matches.min(by: { abs($0 - near) < abs($1 - near) })
+    var programme: Programme {
+        Programme(start: Int64(start.timeIntervalSince1970 * 1000), end: Int64(end.timeIntervalSince1970 * 1000), title: title)
     }
 }
 
-/// Live channel hooks used by M3U channel playback.
+/// What the player needs from the live engine. The player knows channels (episodes) and streams only; EPG sources and
+/// favourites belong to the TVBox engine, which fills these in.
 @MainActor enum LiveHooks {
     struct Program: Equatable { var now = ""; var next = "" }
-    private static let favKey = "stv.live.favorites"
-    private static func favSet() -> Set<String> {
-        Set(UserDefaults.standard.stringArray(forKey: favKey) ?? [])
-    }
     /// 节目单 of the day containing the date, oldest first.
-    static var guide: (HGSeries, HGEpisode, Date) async -> [LiveProgram] = { _, _, _ in [] }
-    /// 回看 address of a finished programme; nil when the channel has no catch-up for it.
-    static var replay: (HGSeries, HGEpisode, LiveProgram) -> HGResolvedVideo? = { _, _, _ in nil }
-    static var program: (HGSeries, HGEpisode) async -> Program? = { _, _ in nil }
-    static var isFavorite: (HGEpisode) -> Bool = { favSet().contains($0.title) }
-    static var toggleFavorite: (HGEpisode) -> Void = { ep in
-        var set = favSet()
-        if set.contains(ep.title) { set.remove(ep.title) } else { set.insert(ep.title) }
-        UserDefaults.standard.set(Array(set).sorted(), forKey: favKey)
+    static var guide: (HGSeries, HGEpisode, Date) async -> [LiveProgram] = { s, e, day in
+        guard let uid = s.source.tvboxLiveUID else { return [] }
+        return await TVBoxStore.shared.guide(uid, e, at: Int64(day.timeIntervalSince1970 * 1000)).map(LiveProgram.init).sorted { $0.start < $1.start }
     }
+    /// 回看 address of a finished programme; nil when the channel has no catch-up for it.
+    static var replay: (HGSeries, HGEpisode, LiveProgram) -> HGResolvedVideo? = { s, e, p in
+        guard let uid = s.source.tvboxLiveUID else { return nil }
+        return TVBoxStore.shared.catchup(uid, e, p.programme)
+    }
+    static var program: (HGSeries, HGEpisode) async -> Program? = { s, e in await TVBoxStore.shared.program(s, e) }
+    static var isFavorite: (HGEpisode) -> Bool = { TVBoxStore.shared.isFavoriteChannel($0.title) }
+    static var toggleFavorite: (HGEpisode) -> Void = { TVBoxStore.shared.toggleFavoriteChannel($0.title) }
 
     /// Last watched channel of a live list (by group and name: lists are re-downloaded and reordered).
     static func lastChannel(_ s: HGSeries) -> ChannelKey? {

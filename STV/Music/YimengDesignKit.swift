@@ -186,10 +186,11 @@ struct YMAnimatedWave: View {
 /// Unified Yimeng hand-drawn double-pass crayon tab glyphs (1:1 with YMIcons.swift).
 enum YMTabGlyph: Int {
     case home = 0
-    case discover = 1
-    case music = 2
-    case profile = 3
-    case search = 4
+    case tvbox = 1
+    case discover = 2
+    case music = 3
+    case profile = 4
+    case search = 5
 
     func path(in size: CGFloat) -> Path {
         let unit: Path
@@ -208,6 +209,15 @@ enum YMTabGlyph: Int {
             p.addLine(to: CGPoint(x: 0.22, y: 0.46))
             p.addLine(to: CGPoint(x: 0.12, y: 0.46))
             p.closeSubpath()
+            unit = p
+        case .tvbox:
+            var p = Path()
+            // Retro rabbit-ear antennae + rounded TV bezel
+            p.move(to: CGPoint(x: 0.34, y: 0.14)); p.addLine(to: CGPoint(x: 0.50, y: 0.30))
+            p.move(to: CGPoint(x: 0.66, y: 0.14)); p.addLine(to: CGPoint(x: 0.50, y: 0.30))
+            p.addRoundedRect(in: CGRect(x: 0.14, y: 0.30, width: 0.72, height: 0.54), cornerSize: CGSize(width: 0.14, height: 0.14))
+            // Play triangle inside TV
+            p.move(to: CGPoint(x: 0.44, y: 0.47)); p.addLine(to: CGPoint(x: 0.62, y: 0.57)); p.addLine(to: CGPoint(x: 0.44, y: 0.67)); p.closeSubpath()
             unit = p
         case .discover:
             var p = Path()

@@ -11,7 +11,7 @@ import java.io.InputStream
 import java.util.zip.Inflater
 import java.util.zip.InflaterInputStream
 
-/** External danmaku stream: Bilibili XML (`<d p="time,mode,size,color,…">`) or DPlayer-style JSON. */
+/** Comments delivered with a TVBox stream: Bilibili XML (`<d p="time,mode,size,color,…">`) or DPlayer-style JSON. */
 internal object ExternalDanmaku {
     private const val MAX_BYTES = 8 shl 20
     private const val MAX_ITEMS = 6_000

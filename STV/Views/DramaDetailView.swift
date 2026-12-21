@@ -255,6 +255,9 @@ struct DramaDetailView: View {
         .compatOnChange(of: detail?.episodes.count) { settle() }
         .task(id: detail?.seriesId) {
             guard let d = detail else { return }
+            if series.source.isTVBox {
+                return // lines and episodes come with the detail
+            }
             if series.source.isLongVideo, d.episodes.count <= 1 {
                 await loadSources(d)
             }
@@ -710,8 +713,10 @@ struct DramaDetailView: View {
                 .padding(.top, d.lines.count > 1 ? 18 : 22)
         } else {
             if d.lines.count > 1 { lineSection(d).padding(.top, 22) }
-            VStack(alignment: .leading, spacing: 0) { sourcesSection }
-                .padding(.top, 22)
+            if !series.source.isTVBox {
+                VStack(alignment: .leading, spacing: 0) { sourcesSection }
+                    .padding(.top, 22)
+            }
         }
 
         let shelf = d.relatedSeries.count > 1 ? d.relatedSeries : seasons
@@ -1136,7 +1141,16 @@ struct DramaDetailView: View {
 
     private var availableSwitchTargets: [DramaSource] {
         guard !series.source.isLivePlugin, detail?.isLive != true else { return [] }
-        return SourceGate.shared.vodSwitchSources.filter { $0 != series.source }
+        var list = SourceGate.shared.vodSwitchSources
+        if let repo = TVBoxStore.shared.activeRepo {
+            let tvb = TVBoxStore.shared.visibleSites(repo, adult: SourceGate.shared.unlocked)
+                .filter { $0.site.searchable && repo.block($0.site.kind) == nil }
+                .map { DramaSource.tvbox($0.uid) }
+            for s in tvb where !list.contains(s) {
+                list.append(s)
+            }
+        }
+        return list.filter { $0 != series.source }
     }
 
     private var canSwitchSource: Bool {
@@ -1410,8 +1424,17 @@ private struct DetailSourceSwitchSheet: View {
 
     private func runSearch() async {
         let kw = currentTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        var allSources = SourceGate.shared.vodSwitchSources
+        if let repo = TVBoxStore.shared.activeRepo {
+            let tvb = TVBoxStore.shared.visibleSites(repo, adult: SourceGate.shared.unlocked)
+                .filter { $0.site.searchable && repo.block($0.site.kind) == nil }
+                .map { DramaSource.tvbox($0.uid) }
+            for s in tvb where !allSources.contains(s) {
+                allSources.append(s)
+            }
+        }
         let targets = Array(
-            SourceGate.shared.vodSwitchSources
+            allSources
                 .filter { $0 != currentSeries.source }
                 .prefix(12)
         )

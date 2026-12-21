@@ -263,19 +263,18 @@ actor CoverStore {
     }
 
     private static func download(url: String, headers: [String: String], session: URLSession) async throws -> Data {
-        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              var u = URL(string: trimmed) ?? trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed).flatMap(URL.init(string:)),
-              u.scheme == "http" || u.scheme == "https" else {
+        // TVBox covers may carry request headers (`url@Referer=…`) and raw characters.
+        let picture = TVBoxUrl.picture(url)
+        guard !url.isEmpty, var u = URL(string: picture.url) ?? TVBoxUrl.url(picture.url), u.scheme == "http" || u.scheme == "https" else {
             throw ProviderError.invalid("empty cover")
         }
         // ATS: hongguo CDNs (fqnovelpic / douyinpic …) serve the same object over https.
         if u.scheme == "http", let h = u.host, h.hasSuffix("fqnovelpic.com") || h.hasSuffix("douyinpic.com") || h.hasSuffix("byteimg.com"),
-           let up = URL(string: "https" + trimmed.dropFirst(4)) { u = up }
+           let up = URL(string: "https" + picture.url.dropFirst(4)) { u = up }
         var req = URLRequest(url: u)
         req.setValue(HuangguoClient.userAgent, forHTTPHeaderField: "User-Agent")
         let kind = CoverCrypto.kind(for: url)
-        var hdrs = CoverHeaders.for(url: url).merging(headers) { _, given in given }
+        var hdrs = CoverHeaders.for(url: url).merging(picture.headers) { _, given in given }.merging(headers) { _, given in given }
         if kind == .legacyXOR {
             hdrs["Referer"] = hdrs["Referer"] ?? HuangguoClient.frontendURL + "/"
             hdrs["Origin"] = hdrs["Origin"] ?? HuangguoClient.frontendURL

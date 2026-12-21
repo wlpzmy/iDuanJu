@@ -508,7 +508,7 @@ private struct ProfileLinks: View {
         }
         .task(id: refreshTick) {
             await Task.yield()
-            let plugins = PluginStore.shared.visiblePlugins.count
+            let plugins = PluginStore.shared.visiblePlugins.count + (SourceGate.shared.enableCMS ? CMSStore.shared.visibleSites.count : 0)
             let loggedInCount = MusicStore.shared.sourcePrefs.filter { $0.customCookie?.isEmpty == false }.count
             let musicSrc = MusicStore.shared.enabledOnlineSources.count + MusicStore.shared.nasConfigs.count
             counts = Counts(channels: "\(TGStore.shared.visibleChannels.count) 个",

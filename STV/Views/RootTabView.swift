@@ -60,6 +60,7 @@ struct RootTabView: View {
     @State private var stableViewportSize: CGSize = .zero
     @Namespace private var musicPlayerNS
 
+    static let tvboxTabId = 1
     static let musicTabId = 3
     static let profileTabId = 4
     static let searchTabId = 5
@@ -68,6 +69,7 @@ struct RootTabView: View {
     static func defaultTitle(for key: String) -> String {
         switch key {
         case "home": return "首页"
+        case "tvbox": return "TVBox"
         case "discover": return "找剧"
         case "music": return "音乐"
         case "novel": return "小说"
@@ -77,6 +79,7 @@ struct RootTabView: View {
     }
 
     static func visibleItems(
+        showTVBox: Bool = false,
         showMusic: Bool,
         showNovel: Bool = true,
         order: [String],
@@ -84,12 +87,13 @@ struct RootTabView: View {
     ) -> [TabItem] {
         let catalog: [String: (id: Int, title: String, symbol: String, glyph: YMTabGlyph?)] = [
             "home": (0, "首页", "house.fill", .home),
+            "tvbox": (tvboxTabId, "TVBox", "tv.fill", nil),
             "discover": (2, "找剧", "square.grid.2x2.fill", .discover),
             "music": (musicTabId, "音乐", "music.note", .music),
             "novel": (novelTabId, "小说", "book.closed.fill", nil),
             "profile": (profileTabId, "我的", "person.crop.circle.fill", .profile),
         ]
-        let orderedKeys = SourceGate.orderedBottomTabKeys(showMusic: showMusic, showNovel: showNovel, savedOrder: order)
+        let orderedKeys = SourceGate.orderedBottomTabKeys(showTVBox: showTVBox, showMusic: showMusic, showNovel: showNovel, savedOrder: order)
         return orderedKeys.compactMap { key in
             guard let spec = catalog[key] else { return nil }
             let title = SourceGate.bottomTabDisplayTitle(for: key, defaultTitle: spec.title, labels: labels)
@@ -98,9 +102,10 @@ struct RootTabView: View {
     }
 
     @MainActor
-    static func visibleItems(showMusic: Bool, showNovel: Bool = true) -> [TabItem] {
+    static func visibleItems(showTVBox: Bool = false, showMusic: Bool, showNovel: Bool = true) -> [TabItem] {
         let gate = SourceGate.shared
         return visibleItems(
+            showTVBox: showTVBox,
             showMusic: showMusic,
             showNovel: showNovel,
             order: gate.bottomTabOrder,
@@ -148,7 +153,7 @@ struct RootTabView: View {
             GeometryReader { geo in
                 let viewport = LayoutMetrics.resolveViewportSize(stable: stableViewportSize, fallback: geo.size)
                 let metrics = LayoutMetrics(width: viewport.width, height: viewport.height)
-            let navItems = Self.visibleItems(showMusic: gate.showMusicTab, showNovel: gate.showNovelTab)
+            let navItems = Self.visibleItems(showTVBox: gate.showTVBoxTab, showMusic: gate.showMusicTab, showNovel: gate.showNovelTab)
             let useNativeLiquidTabBar: Bool = {
                 #if compiler(>=6.2)
                 if #available(iOS 26.0, *) {
@@ -252,6 +257,9 @@ struct RootTabView: View {
                     }
                     .compatOnChange(of: gate.showNovelTab) { on in
                         if !on && tab == Self.novelTabId { tab = 0 }
+                    }
+                    .compatOnChange(of: gate.showTVBoxTab) { on in
+                        if !on && tab == Self.tvboxTabId { tab = 0 }
                     }
                     .compatOnChange(of: colorScheme) { _ in
                         StatusBarGate.shared.refreshAppearance()
@@ -359,6 +367,9 @@ struct RootTabView: View {
         ZStack {
             let railInset: CGFloat = metrics.useRail ? metrics.railWidth : 0
             tabSlot(0, reserveBottomBar: !metrics.useRail, leadingRail: railInset) { HomeView() }
+            if gate.showTVBoxTab {
+                tabSlot(Self.tvboxTabId, reserveBottomBar: !metrics.useRail, leadingRail: railInset) { TVBoxHubView() }
+            }
             tabSlot(2, reserveBottomBar: !metrics.useRail, leadingRail: railInset) { CategoryView() }
             if gate.showMusicTab {
                 tabSlot(Self.musicTabId, reserveBottomBar: !metrics.useRail, leadingRail: railInset) { MusicHomeView(isRootTab: true) }
@@ -439,6 +450,7 @@ struct RootTabView: View {
     private func nativeTabRootContent(_ idx: Int) -> some View {
         switch idx {
         case 0: HomeView()
+        case Self.tvboxTabId: TVBoxHubView()
         case 2: CategoryView()
         case Self.musicTabId: MusicHomeView(isRootTab: true)
         case Self.novelTabId: NovelHomeView(embedded: false)

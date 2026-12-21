@@ -26,6 +26,9 @@ extension DramaSource {
     /// (adult channels are gated per channel by `SourceGate.showAdultChannels`).
     var isAdult: Bool {
         if let p = pluginID { return PluginStore.snapshot(p)?.manifest.adult ?? true }
+        if let k = cmsKey { return CMSStore.site(k)?.adult ?? true }
+        if let u = tvboxUID { return TVBoxStore.isAdult(u) }
+        if tvboxLiveUID != nil { return false }
         return isLongVideo && self != .telegram
     }
     var isBuiltin: Bool { !isAdult }
@@ -34,9 +37,11 @@ extension DramaSource {
     var userAgent: String { SiteUA.learned(self) ?? (self == .missav ? MissAVProvider.userAgent : isTube ? TubeFmt.desktopUA : SiteHTTP.userAgent) }
     /// Mainstream tube sites (desktop pages carry the HLS master).
     var isTube: Bool { [.eporner, .xvideos, .xnxx, .pornhub, .youporn, .redtube, .hqporner].contains(self) }
-    /// MissAV exposes resolutions of one stream (画质); live plugins expose 直播线路; others expose alternative servers (播放源).
+    /// MissAV/TVBox VOD expose resolutions of one stream (画质); TVBox live lists expose 线路;
+    /// live plugins expose 直播线路; others expose alternative servers (播放源).
     var streamSectionTitle: String {
-        if self == .missav { return "画质" }
+        if tvboxLiveUID != nil { return "线路" }
+        if self == .missav || tvboxUID != nil { return "画质" }
         if isLivePlugin { return "直播线路" }
         return "播放源"
     }
@@ -58,6 +63,9 @@ extension DramaSource {
         case .telegram: "t.me"
         default:
             if let p = pluginID { PluginStore.snapshot(p)?.manifest.httpDomains.first ?? p }
+            else if let k = cmsKey { URL(string: CMSStore.site(k)?.api ?? "")?.host ?? k }
+            else if let u = tvboxUID { TVBoxStore.site(u).map { TVBoxUrl.host($0.api).nonEmptyOr($0.name) } ?? u }
+            else if let u = tvboxLiveUID { TVBoxStore.live(u).map { TVBoxUrl.host($0.url).nonEmptyOr($0.name) } ?? u }
             else { rawValue }
         }
     }
@@ -84,10 +92,13 @@ protocol SiteProvider: Sendable {
 
 enum Sites {
     static let builtinSites: [DramaSource] = []
-    /// Enabled video/shortdrama/live plugins (no built-in third-party sites).
-    static var all: [DramaSource] { PluginStore.videoSources() }
+    /// Enabled video/shortdrama/live plugins + 采集站 (no built-in third-party sites).
+    static var all: [DramaSource] { PluginStore.videoSources() + CMSStore.sources() }
     static func provider(_ s: DramaSource) -> SiteProvider? {
         if s.pluginID != nil { return JSVideoProvider(source: s) }
+        if let k = s.cmsKey { return CMSStore.site(k).map { MacCMSProvider(source: s, site: $0) } }
+        if let u = s.tvboxUID { return TVBoxProvider(source: s, uid: u) }
+        if let u = s.tvboxLiveUID { return TVBoxLiveProvider(source: s, uid: u) }
         let p: SiteProvider?
         switch s {
         case .jable: p = JableProvider()

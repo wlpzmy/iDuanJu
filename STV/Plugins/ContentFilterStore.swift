@@ -186,7 +186,7 @@ struct ContentFilterSettingsView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("内容过滤词表")
                         .dsFont(17, .bold, relativeTo: .headline).foregroundStyle(STVTheme.text)
-                    Text("插件、黄果与漫画的结果都会按这份词表过滤：标题或标签命中任意一个词，该条结果直接丢弃。词表随本机保存，改完立即生效，不需要重启。")
+                    Text("插件、采集站、TVBox、黄果与漫画的结果都会按这份词表过滤：标题或标签命中任意一个词，该条结果直接丢弃。词表随本机保存，改完立即生效，不需要重启。")
                         .dsFont(12.5, relativeTo: .caption).foregroundStyle(STVTheme.secondary).lineSpacing(3)
                     Text("清空任意一组即等于关闭该组过滤；离线安装到新设备时本词表不会随备份迁移。")
                         .dsFont(12, relativeTo: .caption2).foregroundStyle(STVTheme.tertiary).lineSpacing(3)

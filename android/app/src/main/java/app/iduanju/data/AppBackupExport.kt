@@ -69,6 +69,7 @@ internal suspend fun AppBackup.createBackupJsonImpl(
 ): JSONObject {
     val app = IdjApp.instance
     withContext(Dispatchers.Main.immediate) { app.library.flush() }
+    app.tvbox.flushForBackup()
 
     val portable = withContext(Dispatchers.Main.immediate) { buildPortable(ctx, app) }
     val ver = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "1.6"
@@ -105,8 +106,36 @@ internal suspend fun AppBackup.createBackupJsonImpl(
         }
         root.put("pluginFiles", pluginFiles)
 
-        // 3. Legacy tvboxFiles placeholder (kept empty for Sync v2 & cross-platform backup wire compatibility)
-        root.put("tvboxFiles", JSONObject())
+        // 3. TVBox configs & local attachments (exact same layout keys as iOS: tvbox_store_v2.json, repos/*, local/*)
+        val tvboxFiles = JSONObject()
+        var tvboxBytes = 0
+        val stateFile = File(ctx.filesDir, "tvbox_store_v2.json")
+        if (stateFile.isFile && stateFile.length() <= (4 shl 20)) {
+            runCatching {
+                val bytes = stateFile.readBytes()
+                tvboxFiles.put("tvbox_store_v2.json", b64(bytes))
+                tvboxBytes += bytes.size
+            }
+        }
+        if (!forDocOnly) {
+            val tvboxRoot = File(ctx.filesDir, "tvbox")
+            for (sub in listOf("repos", "local")) {
+                val subDir = File(tvboxRoot, sub)
+                subDir.listFiles()?.filter { it.isFile && isSafeSingleName(it.name) }?.forEach { f ->
+                    val rel = "$sub/${f.name}"
+                    if (excludeSyncV2LargeFiles && SyncV2Archive.isExcludedTvboxPath(rel)) return@forEach
+                    val sz = f.length().toInt()
+                    if (sz <= (8 shl 20) && tvboxBytes + sz <= (24 shl 20)) {
+                        runCatching {
+                            val bytes = f.readBytes()
+                            tvboxFiles.put(rel, b64(bytes))
+                            tvboxBytes += bytes.size
+                        }
+                    }
+                }
+            }
+        }
+        root.put("tvboxFiles", tvboxFiles)
 
         // 4. Legado book sources (stored as JSON array in SharedPreferences "novel" -> "sources")
         val novelSp = ctx.getSharedPreferences("novel", Context.MODE_PRIVATE)
@@ -250,6 +279,9 @@ private fun AppBackup.buildPortable(ctx: Context, app: IdjApp): JSONObject {
     // Search history + LWW deletion tombstones
     out.put("searchHistory", JSONArray(app.library.searchHistory.toList()))
     out.put("searchHistoryMeta", app.library.searchHistoryMeta().toJSON())
+
+    // MacCMS sites
+    out.put("cmsSites", JSONArray(app.cms.sites.map { it.toJSON() }))
 
     // Plugin subscriptions
     out.put("pluginSubscriptions", JSONArray(app.plugins.subscriptions.map { it.toJSON() }))
@@ -551,6 +583,8 @@ private fun AppBackup.buildPortable(ctx: Context, app: IdjApp): JSONObject {
         put("showMangaTab", st.showMangaTab)
         put("showNovelTab", st.showNovelTab)
         put("showMusicTab", st.showMusicTab)
+        put("showTVBoxTab", st.showTVBoxTab)
+        put("enableCMS", st.enableCMS)
         put("showRssTab", st.showRssTab)
         put("showToolsTab", st.showToolsTab)
         // U14/U25：三分开关与总开关也进 homePrefs（与 iOS homePrefs.adultChannels / adultManga 同键）。

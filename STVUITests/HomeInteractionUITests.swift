@@ -149,6 +149,9 @@ final class HomeInteractionUITests: XCTestCase {
     }
 
     func testTabBarAndOtherRootTops() {
+        fingerTap(el("tab.1"))
+        XCTAssertTrue(app.buttons["点播"].firstMatch.waitForExistence(timeout: 8) || app.staticTexts["TVBox"].firstMatch.waitForExistence(timeout: 8), "TVBox tab")
+        XCTAssertFalse(el("home.page.红果").isHittable, "still on 首页红果 after switching to TVBox")
         fingerTap(el("tab.2"))
         XCTAssertTrue(app.buttons["榜单"].firstMatch.waitForExistence(timeout: 8), "找剧 tab")
         XCTAssertFalse(el("home.page.红果").isHittable, "still on 首页红果 after switching to 找剧")

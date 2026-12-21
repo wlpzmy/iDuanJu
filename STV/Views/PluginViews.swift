@@ -58,10 +58,10 @@ func shortPluginOrigin(_ raw: String, subscriptions: [PluginSubscription]) -> St
     return raw.isEmpty ? "本地" : raw
 }
 
-/// 我的 → 插件：方案 B 频道折叠工作台（健康总览 + 6 大内容频道虚拟化折叠抽屉 + 批量治理 + 两层订阅中心）。
+/// 我的 → 插件：方案 B 频道折叠工作台（健康总览 + 6 大内容频道虚拟化折叠抽屉 + 批量治理 + 两层订阅中心 + 采集站）。
 struct PluginsView: View {
     private enum Mode: String, Hashable {
-        case channels, subs
+        case channels, subs, cms
     }
     private enum StatusFilter: String, CaseIterable {
         case all = "全部", on = "已启用", off = "已停用", updatable = "可更新", error = "异常", login = "需登录", adult = "18+"
@@ -69,8 +69,12 @@ struct PluginsView: View {
     private enum SubFilter: String, CaseIterable {
         case all = "全部", updates = "有更新", failed = "拉取失败"
     }
+    private enum CMSFilter: String, CaseIterable {
+        case all = "全部", on = "已启用", off = "已停用"
+    }
 
     @ObservedObject private var store = PluginStore.shared
+    @ObservedObject private var cms = CMSStore.shared
     @ObservedObject private var gate = SourceGate.shared
     @ObservedObject private var accounts = PluginAccountManager.shared
 
@@ -88,6 +92,12 @@ struct PluginsView: View {
 
     @State private var subQuery = ""
     @State private var subFilter: SubFilter = .all
+    @State private var cmsQuery = ""
+    @State private var cmsFilter: CMSFilter = .all
+    @State private var cmsLatencyMs: [String: Int] = [:]
+    @State private var testingCMS = false
+    @State private var expandedCMSGroups: Set<String> = []
+    @State private var didInitCMSGroups = false
 
     @State private var pending: PendingInstall?
     @State private var batch: BatchInstall?
@@ -99,9 +109,14 @@ struct PluginsView: View {
     @State private var showPaste = false
     @State private var showSub = false
     @State private var subText = ""
+    @State private var showCMS = false
     @State private var bundled: [(name: String, manifest: PluginManifest, data: Data)] = []
 
-    private var availableModes: [Mode] { [.channels, .subs] }
+    private var availableModes: [Mode] {
+        var list: [Mode] = [.channels, .subs]
+        if gate.enableCMS || !cms.visibleSites.isEmpty { list.append(.cms) }
+        return list
+    }
 
     private var hiddenAdult: Int { store.plugins.count - store.visiblePlugins.count }
 
@@ -164,6 +179,19 @@ struct PluginsView: View {
         }
     }
 
+    private var filteredCMSSites: [CMSSite] {
+        let q = cmsQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        return cms.visibleSites.filter { s in
+            switch cmsFilter {
+            case .all: break
+            case .on: if !s.enabled { return false }
+            case .off: if s.enabled { return false }
+            }
+            guard !q.isEmpty else { return true }
+            return s.name.localizedCaseInsensitiveContains(q) || s.api.localizedCaseInsensitiveContains(q)
+        }
+    }
+
     private func subVisibleEntries(_ s: PluginSubscription) -> [PluginSubscription.Entry] {
         s.plugins.filter { !($0.adult ?? true) || gate.unlocked }
     }
@@ -216,6 +244,8 @@ struct PluginsView: View {
                 )
             case .subs:
                 subscriptionsModeContent()
+            case .cms:
+                cmsModeContent()
             }
 
             // Footer note
@@ -282,7 +312,7 @@ struct PluginsView: View {
                 message = "已安装 \(installed) 个插件" + (failures.isEmpty ? "" : "；跳过 \(failures.count) 个：\(failures.joined(separator: "；"))")
             }
         }
-        .dsDialog("插件或订阅网址", isPresented: $showURL, message: "支持 .idjplugin、manifest.json、订阅链接与 M3U 频道列表") {
+        .dsDialog("插件或订阅网址", isPresented: $showURL, message: "支持 .idjplugin、manifest.json、订阅链接、M3U 与 TVBox 配置") {
             [.cancel(), .primary("下一步", disabled: { urlText.trimmingCharacters(in: .whitespaces).isEmpty }) { interpret(urlText) }]
         } extra: {
             DSTextField("https://…/subscription.json 或 .idjplugin", text: $urlText, icon: "link").textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
@@ -295,6 +325,7 @@ struct PluginsView: View {
             DSTextField("https://…/subscription.json", text: $subText, icon: "link").textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
         }
         .sheet(isPresented: $showPaste) { PasteSheet { text in showPaste = false; if let text { interpret(text) } } }
+        .sheet(isPresented: $showCMS) { AddCMSSheet { showCMS = false; if let m = $0 { message = m } } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("plugins.root")
         .task {
@@ -328,6 +359,7 @@ struct PluginsView: View {
         switch m {
         case .channels: return "频道工作台"
         case .subs: return "订阅 (\(store.subscriptions.count))"
+        case .cms: return "采集站 (\(cms.visibleSites.count))"
         }
     }
 
@@ -385,7 +417,7 @@ struct PluginsView: View {
                     }
                     .accessibilityIdentifier("plugins.add.url")
                     Button { Task { await pickPluginFile() } } label: {
-                        Label("导入文件 (.idjplugin / .m3u / 备份，支持多选)", systemImage: "doc.badge.plus")
+                        Label(gate.showTVBoxTab ? "导入文件 / M3U / TVBox / 备份，支持多选" : "导入文件 (.idjplugin / .m3u / 备份，支持多选)", systemImage: "doc.badge.plus")
                     }
                     .accessibilityIdentifier("plugins.add.file")
                     Button { showPaste = true } label: {
@@ -397,6 +429,12 @@ struct PluginsView: View {
                         Label("添加订阅地址", systemImage: "antenna.radiowaves.left.and.right")
                     }
                     .accessibilityIdentifier("plugins.sub.add")
+                    if gate.enableCMS {
+                        Button { showCMS = true } label: {
+                            Label("添加苹果 CMS 采集站", systemImage: "server.rack")
+                        }
+                        .accessibilityIdentifier("plugins.cms.add")
+                    }
                     Divider()
                     Toggle("允许不安全的订阅/插件地址", isOn: Binding(
                         get: { PluginInstaller.allowInsecureURLs },
@@ -1047,6 +1085,191 @@ struct PluginsView: View {
         .buttonStyle(PressScale(scale: 0.99))
     }
 
+    // MARK: - Mode 3: MacCMS Sites
+
+    @ViewBuilder private func cmsModeContent() -> some View {
+        let allSites = cms.visibleSites
+        let list = filteredCMSSites
+        let deadCount = allSites.filter { (cmsLatencyMs[$0.key] ?? 1) < 0 && $0.enabled }.count
+        let grouped = Dictionary(grouping: list) { s -> String in
+            if s.adult { return "18+ 采集站" }
+            if s.origin.hasPrefix("订阅：") { return "订阅导入" }
+            return "手动添加"
+        }
+        let groupOrder = ["订阅导入", "手动添加", "18+ 采集站"].filter { !(grouped[$0] ?? []).isEmpty }
+        let autoExpand = !cmsQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || cmsFilter != .all || list.count <= 12
+
+        Group {
+            if !allSites.isEmpty {
+                DSTextField("搜索采集站名或接口域名…", text: $cmsQuery, icon: "magnifyingglass")
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .padding(.horizontal, 16).padding(.top, 12)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach([
+                            (CMSFilter.all, "全部 \(allSites.count)"),
+                            (CMSFilter.on, "已启用 \(allSites.filter(\.enabled).count)"),
+                            (CMSFilter.off, "已停用 \(allSites.filter { !$0.enabled }.count)"),
+                        ], id: \.0) { f, title in
+                            Button {
+                                DS.tick()
+                                withAnimation(DS.select) { cmsFilter = f }
+                            } label: { Text(title) }
+                                .buttonStyle(ToneChipStyle(on: cmsFilter == f, small: true))
+                        }
+
+                        Button {
+                            DS.tick()
+                            Task { await runCMSSpeedTest(allSites) }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "bolt.fill").font(.system(size: 11))
+                                Text(testingCMS ? "测速中…" : "一键测速")
+                                    .font(.system(size: 12, weight: .semibold))
+                            }
+                            .foregroundStyle(STVTheme.accent)
+                            .padding(.horizontal, 10).frame(height: 28)
+                            .background(STVTheme.accentSoft, in: Capsule())
+                        }
+                        .buttonStyle(PressScale())
+                        .disabled(testingCMS)
+
+                        if deadCount > 0 {
+                            Button {
+                                DS.tick()
+                                let deadKeys = allSites.filter { (cmsLatencyMs[$0.key] ?? 1) < 0 && $0.enabled }.map(\.key)
+                                for k in deadKeys { cms.setEnabled(k, false) }
+                                message = "已一键停用 \(deadKeys.count) 个超时/失效采集站"
+                            } label: {
+                                Text("停用失效 (\(deadCount))")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(DSTone.danger)
+                                    .padding(.horizontal, 10).frame(height: 28)
+                                    .background(DSTone.dangerSoft, in: Capsule())
+                            }
+                            .buttonStyle(PressScale())
+                        }
+
+                        Button("添加") { showCMS = true }
+                            .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(STVTheme.accent)
+                    }
+                    .padding(.horizontal, 16)
+                }
+                .padding(.top, 10).padding(.bottom, 6)
+            }
+        }
+        .listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
+
+        if allSites.isEmpty {
+            DSEmptyState(
+                "还没有采集站",
+                systemImage: "server.rack",
+                message: "采集站使用内置苹果 CMS v10 适配器，不运行脚本，仅播放 HTTPS 直链。",
+                actionTitle: "添加采集站"
+            ) { showCMS = true }
+                .padding(.top, 36)
+                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
+        } else {
+            ForEach(groupOrder, id: \.self) { grp in
+                let items = grouped[grp] ?? []
+                let isOpen = autoExpand || expandedCMSGroups.contains(grp)
+                let onCount = items.filter(\.enabled).count
+
+                HStack(spacing: 10) {
+                    Button {
+                        guard !autoExpand else { return }
+                        DS.tick()
+                        withAnimation(DS.select) {
+                            if isOpen { expandedCMSGroups.remove(grp) } else { expandedCMSGroups.insert(grp) }
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text(grp).font(.system(size: 14.5, weight: .bold)).foregroundStyle(STVTheme.text)
+                            Text("\(onCount)/\(items.count)").font(.system(size: 12, weight: .medium).monospacedDigit()).foregroundStyle(STVTheme.secondary)
+                            Spacer(minLength: 4)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        DS.tick()
+                        let targetOn = onCount == 0
+                        for s in items { cms.setEnabled(s.key, targetOn) }
+                        message = "已\(targetOn ? "启用" : "停用")「\(grp)」全部 \(items.count) 个采集站"
+                    } label: {
+                        Text(onCount > 0 ? "全停" : "全开")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(onCount > 0 ? STVTheme.secondary : STVTheme.accent)
+                            .padding(.horizontal, 10).frame(height: 26)
+                            .background(Capsule().fill(onCount > 0 ? STVTheme.glass : STVTheme.accentSoft))
+                    }
+                    .buttonStyle(PressScale())
+
+                    if !autoExpand {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(STVTheme.tertiary)
+                            .rotationEffect(.degrees(isOpen ? 90 : 0))
+                    }
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: isOpen ? 0 : 2, trailing: 16))
+                .listRowSeparator(.hidden)
+                .listRowBackground(CardSlice(first: true, last: !isOpen).padding(.top, 10).padding(.horizontal, 16))
+
+                if isOpen {
+                    ForEach(Array(items.enumerated()), id: \.element.key) { i, s in
+                        cmsRow(s)
+                            .overlay(alignment: .top) { Hairline().padding(.leading, 56) }
+                            .padding(.horizontal, 14)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: i == items.count - 1 ? 2 : 0, trailing: 16))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(CardSlice(first: false, last: i == items.count - 1).padding(.horizontal, 16))
+                    }
+                }
+            }
+        }
+    }
+
+    private func runCMSSpeedTest(_ sites: [CMSSite]) async {
+        guard !testingCMS, !sites.isEmpty else { return }
+        testingCMS = true
+        defer { testingCMS = false }
+        let chunk = 6
+        for start in stride(from: 0, to: sites.count, by: chunk) {
+            let slice = Array(sites[start..<min(start + chunk, sites.count)])
+            await withTaskGroup(of: (String, Int).self) { group in
+                for s in slice {
+                    group.addTask {
+                        let t0 = Date()
+                        guard var comp = URLComponents(string: s.api) else { return (s.key, -1) }
+                        var q = comp.queryItems ?? []
+                        q.append(URLQueryItem(name: "ac", value: "list"))
+                        comp.queryItems = q
+                        guard let url = comp.url else { return (s.key, -1) }
+                        var req = URLRequest(url: url, timeoutInterval: 6)
+                        req.httpMethod = "GET"
+                        do {
+                            let (data, resp) = try await URLSession.shared.data(for: req)
+                            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                            let ms = max(1, Int(Date().timeIntervalSince(t0) * 1000))
+                            return (s.key, (200..<300).contains(code) && data.count > 20 ? ms : -1)
+                        } catch {
+                            return (s.key, -1)
+                        }
+                    }
+                }
+                for await (k, ms) in group {
+                    cmsLatencyMs[k] = ms
+                }
+            }
+        }
+        let dead = sites.filter { (cmsLatencyMs[$0.key] ?? 1) < 0 }.count
+        message = dead > 0 ? "采集站测速完成：发现 \(dead) 个超时或失效站，可一键停用" : "采集站测速完成：全部 \(sites.count) 个站连通正常"
+    }
+
     // MARK: - Actions (preserved intact)
 
     private static let iosNativeBundledIDs: Set<String> = [
@@ -1088,6 +1311,9 @@ struct PluginsView: View {
                 busy = nil
                 message = error.localizedDescription
             }
+        case .tvbox(let d, let file):
+            busy = nil
+            await importTVBox { try await TVBoxStore.shared.importLocal(d, fileName: file) }
         case .single(let p):
             busy = nil
             pending = p
@@ -1137,10 +1363,23 @@ struct PluginsView: View {
                     try await store.addSubscription(u)
                     mode = .subs
                     message = "已添加订阅源，点击可按分类挑装插件"
+                case .tvbox(let text): await importTVBox { try await TVBoxStore.shared.importText(text) }
                 }
             } catch { message = error.localizedDescription }
             busy = nil
         }
+    }
+
+    @MainActor private func importTVBox(_ work: @MainActor () async throws -> ImportResult) async {
+        busy = "prepare"; message = nil
+        do {
+            switch try await work() {
+            case .imported(let r): message = "已导入 TVBox「\(r.name)」：\(r.sites.count) 个点播站、\(r.lives.count) 个直播源，请到「TVBox」页使用"
+            case .depot(let d, _): message = "已添加 TVBox 多仓「\(d.name)」（\(d.entries.count) 条线路），请到「TVBox」页选择"
+            case .attachment(let name): message = "已保存文件 \(name)"
+            }
+        } catch { message = error.localizedDescription }
+        busy = nil
     }
 
     private func checkUpdates() async {
@@ -1150,6 +1389,34 @@ struct PluginsView: View {
         busy = nil
         let totalUpd = updatableIDs.count
         message = totalUpd == 0 ? "所有插件都是最新版本" : "发现 \(totalUpd) 个插件可更新"
+    }
+
+    private func cmsRow(_ s: CMSSite) -> some View {
+        HStack(spacing: 10) {
+            IconWell(systemName: "server.rack", size: 32, corner: 10, tint: s.enabled ? STVTheme.accent : STVTheme.tertiary, ground: s.enabled ? STVTheme.accentSoft : STVTheme.glass)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(s.name).dsFont(15.5, .medium).foregroundStyle(STVTheme.text).lineLimit(1)
+                    if s.adult { DSTag(text: "18+") }
+                    if let lat = cmsLatencyMs[s.key] {
+                        DSStatus(text: lat > 0 ? "\(lat)ms" : "失效", tone: lat > 0 ? .ok : .warn)
+                    }
+                }
+                Text("\(URL(string: s.api)?.host ?? s.api) · \(s.categories.count) 个分类").dsFont(12, relativeTo: .caption).foregroundStyle(STVTheme.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Menu {
+                Toggle("成人内容（需片源管理解锁）", isOn: Binding(get: { s.adult }, set: { cms.setAdult(s.key, $0) }))
+                Button("删除", systemImage: "trash", role: .destructive) { cms.remove(s.key) }
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 16, weight: .semibold)).foregroundStyle(STVTheme.secondary).frame(width: 36, height: 40).contentShape(Rectangle())
+            }
+            .accessibilityLabel("更多")
+            DSSwitchControl(isOn: Binding(get: { s.enabled }, set: { cms.setEnabled(s.key, $0) }), label: "启用 \(s.name)")
+        }
+        .padding(.vertical, 10)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("plugins.cms.\(s.key)")
     }
 
     private func note(_ t: String) -> some View {

@@ -8,10 +8,11 @@ struct HomeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var gate = SourceGate.shared
     @ObservedObject private var pluginStore = PluginStore.shared
+    @ObservedObject private var cmsStore = CMSStore.shared
     @State private var source: HomeSource
     @State private var scrollSourceKey: String?
     @State private var subs: [HomeSource: HomeTab]
-    /// Cached: building it walks every site and plugin, and it used to run several times per body.
+    /// Cached: building it walks every site, plugin and 采集站, and it used to run several times per body.
     @State private var sources: [HomeSource] = HomeSource.all
     @State private var manageableSources: [HomeSource] = HomeSource.allManageable
     @State private var topEntries: [HomeTopEntry] = HomeSource.topBarEntries
@@ -54,7 +55,7 @@ struct HomeView: View {
     private var indicator: CGFloat { bottomInset >= GlassTabBar.clearance ? bottomInset - GlassTabBar.clearance : bottomInset }
     private var pinned: Bool { scrolled[source.key] ?? false }
     private var sourceRevisionToken: String {
-        "\(gate.revision)-\(pluginStore.revision)"
+        "\(gate.revision)-\(pluginStore.revision)-\(cmsStore.revision)"
     }
 
     init() {
@@ -284,7 +285,7 @@ struct HomeView: View {
             configureScrollSink()
             refreshSources()
             if !onboardingDone {
-                if pluginStore.plugins.isEmpty {
+                if pluginStore.plugins.isEmpty && cmsStore.sites.isEmpty {
                     showOnboarding = true
                 } else {
                     onboardingDone = true
@@ -694,6 +695,12 @@ struct HomeView: View {
                     refreshSources()
                     homeToast = "已彻底卸载「\(item.rawLabel)」"
                 } label: { Label("彻底卸载插件", systemImage: "trash") }
+            } else if let ck = ds.cmsKey {
+                Button(role: .destructive) {
+                    cmsStore.remove(ck)
+                    refreshSources()
+                    homeToast = "已删除采集站「\(item.rawLabel)」"
+                } label: { Label("删除采集站", systemImage: "trash") }
             }
         default:
             EmptyView()
@@ -705,22 +712,25 @@ struct HomeView: View {
         let shorts = all.filter { channelBucket(for: $0) == .shortdrama }.map(\.key)
         let videos = all.filter { channelBucket(for: $0) == .video }.map(\.key)
         let lives = all.filter { channelBucket(for: $0) == .live }.map(\.key)
+        let cms = all.filter { channelBucket(for: $0) == .cms }.map(\.key)
         var created = 0
         if shorts.count >= 2 { _ = gate.createFolder(name: "短剧", icon: "bolt", sourceKeys: shorts); created += 1 }
         if videos.count >= 2 { _ = gate.createFolder(name: "影视", icon: "film", sourceKeys: videos); created += 1 }
         if lives.count >= 2 { _ = gate.createFolder(name: "直播", icon: "tv", sourceKeys: lives); created += 1 }
+        if cms.count >= 2 { _ = gate.createFolder(name: "采集站", icon: "server", sourceKeys: cms); created += 1 }
         refreshSources()
         homeToast = created > 0 ? "已按类型自动生成 \(created) 个顶栏文件夹" : "同类型片源不足 2 个，可长按任意标签手动建组"
     }
 
     private enum HomeChannelBucket: String, CaseIterable {
-        case shortdrama, video, live, builtin, other
+        case shortdrama, video, live, cms, builtin, other
 
         var label: String {
             switch self {
             case .shortdrama: "短剧插件"
             case .video: "长视频插件"
             case .live: "直播插件"
+            case .cms: "采集站"
             case .builtin: "内置与功能"
             case .other: "其他片源"
             }
@@ -731,6 +741,7 @@ struct HomeView: View {
             case .shortdrama: "film.stack"
             case .video: "play.rectangle.fill"
             case .live: "dot.radiowaves.left.and.right"
+            case .cms: "server.rack"
             case .builtin: "square.grid.2x2.fill"
             case .other: "puzzlepiece.extension"
             }
@@ -741,6 +752,7 @@ struct HomeView: View {
             case .shortdrama: STVTheme.accent
             case .video: Color(red: 0.35, green: 0.56, blue: 0.96)
             case .live: Color(red: 0.62, green: 0.48, blue: 0.95)
+            case .cms: STVTheme.accentWarm
             case .builtin: STVTheme.ok
             case .other: Color(red: 0.62, green: 0.48, blue: 0.95)
             }
@@ -751,6 +763,7 @@ struct HomeView: View {
             case .shortdrama: STVTheme.accentSoft
             case .video: Color(red: 0.35, green: 0.56, blue: 0.96).opacity(0.14)
             case .live: Color(red: 0.62, green: 0.48, blue: 0.95).opacity(0.14)
+            case .cms: STVTheme.warmSoft
             case .builtin: STVTheme.okSoft
             case .other: Color(red: 0.62, green: 0.48, blue: 0.95).opacity(0.14)
             }
@@ -770,6 +783,7 @@ struct HomeView: View {
                 default: return .other
                 }
             }
+            if s.cmsKey != nil { return .cms }
             return .builtin
         }
     }
@@ -841,7 +855,7 @@ struct HomeView: View {
         let anyCollapsed = activeBuckets.contains { !expandedChannelBuckets.contains($0.rawValue) }
         let enabledFeatureCount = [
             gate.showChannelsTab, gate.showMangaTab, gate.showNovelTab,
-            gate.showMusicTab,
+            gate.showMusicTab, gate.showTVBoxTab, gate.enableCMS,
         ].filter { $0 }.count
         let multiSubBuiltins = visibleItems.filter { $0.subs.count > 1 && matches($0) }
 
@@ -1224,7 +1238,7 @@ struct HomeView: View {
                                     Text("功能频道与导航开关")
                                         .font(.system(size: 15, weight: .bold))
                                         .foregroundStyle(STVTheme.text)
-                                    Text("\(enabledFeatureCount)/4")
+                                    Text("\(enabledFeatureCount)/6")
                                         .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                                         .foregroundStyle(STVTheme.secondary)
                                         .padding(.horizontal, 7).padding(.vertical, 2)
@@ -1248,6 +1262,8 @@ struct HomeView: View {
                                     homeFeatureChip("漫画", on: gate.showMangaTab) { gate.setShowMangaTab(!gate.showMangaTab) }
                                     homeFeatureChip("底部小说", on: gate.showNovelTab) { gate.setShowNovelTab(!gate.showNovelTab) }
                                     homeFeatureChip("底部音乐", on: gate.showMusicTab) { gate.setShowMusicTab(!gate.showMusicTab) }
+                                    homeFeatureChip("底部 TVBox", on: gate.showTVBoxTab) { gate.setShowTVBoxTab(!gate.showTVBoxTab) }
+                                    homeFeatureChip("苹果 CMS", on: gate.enableCMS) { gate.setEnableCMS(!gate.enableCMS) }
                                 }
                                 .padding(12)
                             }
@@ -1410,7 +1426,7 @@ struct HomeView: View {
 
     private var onboardingSheet: some View {
         let features: [(icon: String, title: String, detail: String)] = [
-            ("puzzlepiece.extension", "零内置纯净空壳", "不内置任何第三方源，支持导入 .idjplugin 沙箱插件与订阅链接。"),
+            ("puzzlepiece.extension", "零内置纯净空壳", "不内置任何第三方源，支持导入 .idjplugin 沙箱插件、订阅链接与苹果 CMS 采集站。"),
             ("arrow.triangle.2.circlepath", "与 PC / 手机 100% 备份互通", "支持导出或导入 .idjbackup 备份与 WebDAV 双向同步，一键迁移片源、观看进度与音乐库。"),
             ("line.3.horizontal", "顶部频道拖动排序与收起", "点击首页右上角「频道」，按住右侧 ≡ 即可直接拖动顺序或隐藏不常用片源。"),
             ("slider.horizontal.3", "全局播放偏好与影音体验", "可在设置中固定默认倍速与弹幕外观，同时畅享漫画、小说与译梦聚合音乐。"),

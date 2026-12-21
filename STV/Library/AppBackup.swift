@@ -352,6 +352,7 @@ enum AppBackup {
 
     static func createBackupData(preserving carryover: RemoteCarryover? = nil, tombstones: SyncTombstones? = nil) async throws -> Data {
         await MainActor.run { LibraryStore.shared.flush() }
+        await TVBoxStore.shared.flushForBackup()
 
         let defaultsSnap: [String: Any] = await MainActor.run {
             let all = UserDefaults.standard.dictionaryRepresentation()
@@ -416,7 +417,30 @@ enum AppBackup {
                 }
             }
 
-            // 2. Legado book sources（先等待未落盘的写入，避免读到旧文件）
+            // 2. TVBox configs & local attachments (skip runtime script cache)
+            let tvboxRoot = TVBoxStore.backupRoot
+            var tvboxBytes = 0
+            let stateFile = tvboxRoot.appendingPathComponent("tvbox_store_v2.json")
+            if let d = try? Data(contentsOf: stateFile), d.count <= (4 << 20) {
+                archive.tvboxFiles["tvbox_store_v2.json"] = d.base64EncodedString()
+                tvboxBytes += d.count
+            }
+            for sub in ["repos", "local"] {
+                let subDir = tvboxRoot.appendingPathComponent(sub, isDirectory: true)
+                let items = (try? fm.contentsOfDirectory(at: subDir, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey], options: [.skipsHiddenFiles])) ?? []
+                for f in items {
+                    let name = f.lastPathComponent
+                    guard isSafeSingleName(name) else { continue }
+                    let rv = try? f.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                    let size = rv?.fileSize ?? 0
+                    guard rv?.isRegularFile == true, size <= (8 << 20), tvboxBytes + size <= (24 << 20),
+                          let d = try? Data(contentsOf: f) else { continue }
+                    archive.tvboxFiles["\(sub)/\(name)"] = d.base64EncodedString()
+                    tvboxBytes += d.count
+                }
+            }
+
+            // 3. Legado book sources（先等待未落盘的写入，避免读到旧文件）
             LegadoSourceStore.waitForPendingWrites()
             if let legadoData = try? Data(contentsOf: LegadoSourceStore.file), legadoData.count <= (32 << 20) {
                 archive.legadoSourcesBase64 = legadoData.base64EncodedString()
@@ -477,9 +501,12 @@ enum AppBackup {
     static func restore(from rawData: Data, removing removals: SyncRemovals = .none) async throws -> RestoreSummary {
         guard isBackupData(rawData) else { throw BackupError.invalidFormat }
         await MainActor.run { LibraryStore.shared.flush() }
+        await TVBoxStore.shared.flushForBackup()
         // 动手前拍一张状态快照：结束时用它判断这一轮恢复到底有没有真的改动本机数据。
         let before = await HomeRestoreSnapshot.capture()
         await MainActor.run { removePluginsBeforeRestore(removals) }
+        let removedRepos = removals.ids(in: SyncArchiveDoc.CollectionName.tvboxRepos)
+        let removedDepots = removals.ids(in: SyncArchiveDoc.CollectionName.tvboxDepots)
 
         let decoded: (archive: Archive, legadoSources: [LegadoSource]) = try await Task.detached(priority: .userInitiated) {
             let archive = try decodeArchive(rawData)
@@ -514,7 +541,47 @@ enum AppBackup {
                 }
             }
 
-            // 2. Legacy TVBox files are ignored on restore (kept in Archive schema for backup compatibility).
+            // 2. Restore TVBox files
+            if !archive.tvboxFiles.isEmpty {
+                let tvboxRoot = TVBoxStore.backupRoot
+                try? fm.createDirectory(at: tvboxRoot, withIntermediateDirectories: true)
+                for (rel, b64) in archive.tvboxFiles where rel != "tvbox_store_v2.json" && isSafeRelativePath(rel) {
+                    guard let bytes = Data(base64Encoded: b64) else { continue }
+                    let dest = tvboxRoot.appendingPathComponent(rel)
+                    if (try? Data(contentsOf: dest)) != bytes {
+                        try? fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                        try? bytes.write(to: dest, options: .atomic)
+                    }
+                }
+                if let stateB64 = archive.tvboxFiles["tvbox_store_v2.json"],
+                   let stateBytes = Data(base64Encoded: stateB64) {
+                    let stateFile = tvboxRoot.appendingPathComponent("tvbox_store_v2.json")
+                    if let curData = try? Data(contentsOf: stateFile),
+                       let curObj = LenientJson.objectOrNull(String(decoding: curData, as: UTF8.self)),
+                       let incObj = LenientJson.objectOrNull(String(decoding: stateBytes, as: UTF8.self)) {
+                        var curState = TVBoxState.fromJSON(curObj)
+                        var incState = TVBoxState.fromJSON(incObj)
+                        // 配置列表按 id 取并集（同步时合并结果里没有的条目已列入 removals）；
+                        // 其余字段直接取恢复内容，测速结果只属于本机。
+                        let incRepoIDs = Set(incState.repos.map(\.id)).union(removedRepos)
+                        incState.repos += curState.repos.filter { !incRepoIDs.contains($0.id) }
+                        let incDepotIDs = Set(incState.depots.map(\.id)).union(removedDepots)
+                        incState.depots += curState.depots.filter { !incDepotIDs.contains($0.id) }
+                        if incState.active.isEmpty { incState.active = curState.active }
+                        incState.latency = curState.latency
+                        curState = incState
+                        let nextBytes = Data(curState.toJSON().toString().utf8)
+                        let sameJSON = SyncValue(jsonData: curData).flatMap { a in
+                            SyncValue(jsonData: nextBytes).map { b in SyncValue.same(a, b) }
+                        } ?? (curData == nextBytes)
+                        if !sameJSON {
+                            try? nextBytes.write(to: stateFile, options: .atomic)
+                        }
+                    } else {
+                        try? stateBytes.write(to: stateFile, options: .atomic)
+                    }
+                }
+            }
 
             // 3. Restore local novel files (skip Android-specific layout entries)
             if !archive.novelFiles.isEmpty {
@@ -570,11 +637,12 @@ enum AppBackup {
         if let hgAuth = decoded.archive.portable?.hongguoAccount {
             await HongguoWebAccount.shared.applyPortableAuth(hgAuth)
         }
+        await TVBoxStore.shared.reloadFromDisk()
 
         let summary = await MainActor.run {
             RestoreSummary(
                 plugins: PluginStore.shared.plugins.count,
-                cmsSites: 0,
+                cmsSites: CMSStore.shared.sites.count,
                 favorites: LibraryStore.shared.allFavorites.count,
                 history: LibraryStore.shared.progress.count,
                 bookSources: LegadoSourceStore.shared.sources.count,
@@ -590,6 +658,7 @@ enum AppBackup {
     private static func reloadStoresAfterRestore() {
         PluginStore.shared.reloadFromDisk()
         PluginAccountManager.shared.reloadFromDefaults()
+        CMSStore.shared.reloadFromDefaults()
         SourceGate.shared.reloadFromDefaults()
         LibraryStore.shared.reloadFromDefaults()
         MangaStore.shared.reloadFromDefaults()
@@ -620,6 +689,7 @@ enum AppBackup {
         let hasUserData = await MainActor.run {
             !PluginStore.shared.plugins.isEmpty
                 || !PluginStore.shared.subscriptions.isEmpty
+                || !CMSStore.shared.sites.isEmpty
                 || !LibraryStore.shared.allFavorites.isEmpty
                 || !LibraryStore.shared.progress.isEmpty
                 || !LegadoSourceStore.shared.sources.isEmpty
@@ -1000,6 +1070,9 @@ enum AppBackup {
                 updatedAtMs: ts
             )
         }
+        let cmsList = CMSStore.shared.sites.map { s in
+            PortableData.CMSSiteItem(key: s.key, name: s.name, api: s.api, adult: s.adult, enabled: s.enabled, origin: s.origin)
+        }
         let pluginSubs = PluginStore.shared.subscriptions.map { sub in
             PortableData.PluginSubItem(url: sub.url, name: sub.name)
         }
@@ -1213,8 +1286,8 @@ enum AppBackup {
             showMangaTab: gate.showMangaTab,
             showNovelTab: gate.showNovelTab,
             showMusicTab: gate.showMusicTab,
-            showTVBoxTab: nil,
-            enableCMS: nil,
+            showTVBoxTab: gate.showTVBoxTab,
+            enableCMS: gate.enableCMS,
             adultChannels: gate.adultChannels,
             adultManga: gate.adultManga
         )
@@ -1226,7 +1299,7 @@ enum AppBackup {
             favoritesMeta: lib.favoritesMeta,
             searchHistory: lib.searchHistory,
             searchHistoryMeta: lib.searchHistoryMeta,
-            cmsSites: nil,
+            cmsSites: cmsList,
             pluginSubscriptions: pluginSubs,
             pluginBundles: bundles,
             tgChannels: tgs,
@@ -1318,7 +1391,17 @@ enum AppBackup {
             writeJSONDefaultIfChanged(mergedMeta, current: curMeta, key: "stv.searchHistoryMeta", into: d)
         }
 
-        // 4. Plugin subscriptions (legacy cmsSites field is silently ignored)
+        // 4. CMS sites & Plugin subscriptions
+        if let incCms = portable.cmsSites, !incCms.isEmpty {
+            let cur = d.data(forKey: "stv.cms.sites").flatMap { try? JSONDecoder().decode([CMSSite].self, from: $0) } ?? []
+            let incSites = incCms.map { CMSSite(key: $0.key, name: $0.name, api: $0.api, adult: $0.adult ?? false, enabled: $0.enabled ?? true, origin: $0.origin ?? "同步") }
+            let merged = upsertByID(incSites, into: cur, id: \.key) { local, inc in
+                var site = local
+                (site.name, site.api, site.adult, site.enabled, site.origin) = (inc.name, inc.api, inc.adult, inc.enabled, inc.origin)
+                return site
+            }
+            writeJSONDefaultIfChanged(merged, current: cur, key: "stv.cms.sites", into: d)
+        }
         if let incSubs = portable.pluginSubscriptions, !incSubs.isEmpty {
             let cur = d.data(forKey: "stv.plugins.subscriptions").flatMap { try? JSONDecoder().decode([PluginSubscription].self, from: $0) } ?? []
             let mapped = incSubs.filter { !$0.url.isEmpty }.map { PluginSubscription(url: $0.url, name: $0.name ?? "") }
@@ -1707,6 +1790,8 @@ enum AppBackup {
             if let v = hp.showMangaTab { writeBoolDefaultIfChanged(v, current: gate.showMangaTab, key: "stv.home.showManga", into: d) }
             if let v = hp.showNovelTab { writeBoolDefaultIfChanged(v, current: gate.showNovelTab, key: "stv.home.showNovel", into: d) }
             if let v = hp.showMusicTab { writeBoolDefaultIfChanged(v, current: gate.showMusicTab, key: "stv.home.showMusic", into: d) }
+            if let v = hp.showTVBoxTab { writeBoolDefaultIfChanged(v, current: gate.showTVBoxTab, key: "stv.home.showTVBox", into: d) }
+            if let v = hp.enableCMS { writeBoolDefaultIfChanged(v, current: gate.enableCMS, key: "stv.sources.enableCMS", into: d) }
             if let v = hp.adultChannels { writeBoolDefaultIfChanged(v, current: gate.adultChannels, key: "stv.sources.adultChannels", into: d) }
             if let v = hp.adultManga { writeBoolDefaultIfChanged(v, current: gate.adultManga, key: "stv.sources.adultManga", into: d) }
         }

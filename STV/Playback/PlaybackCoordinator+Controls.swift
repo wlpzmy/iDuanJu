@@ -288,6 +288,10 @@ extension PlaybackCoordinator {
         // a minute without trouble earns a fresh failure budget
         if hasFirstFrame, !stopped, !waiting { steady += 0.25 }
         if steady >= 60, let i = readyIndex, attempts[i] != nil { attempts[i] = nil }
+        if hasFirstFrame, !nextPrepared, autoNext, series.source.tvboxUID != nil, d.isFinite, d > 0, d - t <= 60, let i = readyIndex, episodes.indices.contains(i + 1) {
+            nextPrepared = true
+            Task { [weak self] in _ = try? await self?.prepare(i + 1) }
+        }
         let sub = engine.subtitleText ?? externalSubtitles.text(at: shown)
         if sub != telemetry.subtitle { telemetry.subtitle = sub }
         if Date().timeIntervalSince(lastTech) > 2, let i = readyIndex {
